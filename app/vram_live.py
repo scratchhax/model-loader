@@ -167,7 +167,7 @@ def _components(name: str, vendor: str, gpu_count: int,
     # The meter's job is to show what is actually unaccounted for, so it gets the real number.
     split_mode = (argv.get("--split-mode") or argv.get("-sm") or "").strip()
     compute_gb = autoconfig.compute_buffer_gb(ctx_total, ubatch, vendor=vendor,
-                                              split_mode=split_mode) * gpu_count
+                                              split_mode=split_mode, arch=g["arch"]) * gpu_count
 
     reserve_gb = autoconfig._RESERVE_PER_GPU * gpu_count
 
