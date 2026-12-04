@@ -64,6 +64,22 @@ def _is_sibling_quant(head_name: str, main_name: str) -> bool:
     return head == _quantless_tokens(main_stem)
 
 
+def _mmproj_companion(files: list):
+    """The ONE vision projector to queue beside a main GGUF, or None.
+
+    Repos commonly ship the same projector in several precisions (Unsloth: BF16, F16 and F32,
+    0.9-1.8 GB each), and only one is ever used: autoconfig._find_mmproj takes the smallest
+    in the model's folder, first by name on a tie. Queuing all of them (as this did up to four)
+    downloaded 2.7 GB nobody would load for Qwen4-35B-A3B. Pick exactly what autoconfig will,
+    so the file on disk is the file in models.ini. A file with no known size sorts last.
+    """
+    projs = [f for f in files
+             if "mmproj" in Path(f.path).name.lower() and Path(f.path).name.lower().endswith(".gguf")]
+    if not projs:
+        return None
+    return min(projs, key=lambda f: (0, f.size, Path(f.path).name) if f.size else (1, 0, Path(f.path).name))
+
+
 def _draft_head(files: list, main_path: str, main_size: int):
     """The smallest file in the repo that is plausibly a draft head for `main_path`, or None.
 
@@ -117,18 +133,15 @@ async def download_single(repo_id: str = Form(...), path: str = Form(...), size:
     extras = 0
     try:
         detail = await hf.repo_detail(repo_id)
-        for f in detail.files:
-            fp_name = Path(f.path).name
-            if "mmproj" in fp_name.lower():
-                manager.enqueue(
-                    repo_id=repo_id,
-                    hf_path=f.path,
-                    filename=_dest_for_companion(main_stem, fp_name),
-                    total_bytes=f.size,
-                )
-                extras += 1
-                if extras >= 4:
-                    break  # cap: some repos have many mmproj variants
+        proj = _mmproj_companion(detail.files)
+        if proj:
+            manager.enqueue(
+                repo_id=repo_id,
+                hf_path=proj.path,
+                filename=_dest_for_companion(main_stem, Path(proj.path).name),
+                total_bytes=proj.size,
+            )
+            extras += 1
 
         # A speculative-decoding head, when the repo ships one for this model. Only the
         # SMALLEST is taken: repos commonly publish BF16/F16/Q8_0/Q4_0 of the same head, they
@@ -176,14 +189,12 @@ async def download_multi(repo_id: str = Form(...), shard_base: str = Form(...)) 
             base = Path(f.path).name
             manager.enqueue(repo_id=repo_id, hf_path=f.path, filename=f"{subdir}/{base}", total_bytes=f.size)
             count += 1
-    # Auto-queue any mmproj files in the same repo into the same subdir
-    for f in detail.files:
-        fp_name = Path(f.path).name
-        if "mmproj" in fp_name.lower():
-            manager.enqueue(repo_id=repo_id, hf_path=f.path, filename=_dest_for_companion(subdir, fp_name), total_bytes=f.size)
-            mmproj_count += 1
-            if mmproj_count >= 4:
-                break
+    # The one projector autoconfig will use, into the same subdir (see _mmproj_companion).
+    proj = _mmproj_companion(detail.files)
+    if proj:
+        manager.enqueue(repo_id=repo_id, hf_path=proj.path,
+                        filename=_dest_for_companion(subdir, Path(proj.path).name), total_bytes=proj.size)
+        mmproj_count = 1
     label = f"Queued {count} shards"
     if mmproj_count:
         label += f" + {mmproj_count} mmproj"
