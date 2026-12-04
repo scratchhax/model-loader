@@ -213,8 +213,23 @@ def _compute_profile(vendor: str) -> tuple[float, float, float, bool]:
 _COMPUTE_TENSOR_SPLIT_MULT = 0.63
 
 
+# Per-architecture slope overrides, MiB per 1K of context at ubatch 512, where an architecture's
+# compute buffer is measurably unlike the 7.81 the vendor profiles carry.
+#
+# qwen4exp (Qwen4-35B-A3B, Qwen3.8-Flash-Next): hybrid, most layers are linear attention, and its
+# graph's ctx-sized term is far smaller. llama.cpp's own pipeline-parallel requests on the 2x R9700
+# (ubatch 1024, layer split), from its "allocating ... failed" lines, 2026-12-04:
+#     ctx 704512 -> 3814 MiB on device 1     ctx 1048576 -> 5903 MiB on device 1
+# i.e. ~2.8 MiB per 1K at ubatch 512 against the 7.81 charged, so every preset looked 2.7x tighter
+# than reality: "Fast" stopped at 120K and the 512K that measured 48.7 tok/s read as 10 layers
+# offloaded. 2.9 keeps the estimate a little above both measurements (6067 and 4118 MiB).
+_COMPUTE_ARCH_SLOPE = {
+    "qwen4exp": 2.9,
+}
+
+
 def compute_buffer_gb(total_ctx: int, ubatch: int = 512, pipeline_parallel: bool = False,
-                      vendor: str = "", split_mode: str = "") -> float:
+                      vendor: str = "", split_mode: str = "", arch: str = "") -> float:
     """Per-CARD compute buffer, in GB. Every card allocates its own, so the pooled cost is this
     times gpu_count.
 
@@ -233,6 +248,7 @@ def compute_buffer_gb(total_ctx: int, ubatch: int = 512, pipeline_parallel: bool
     if total_ctx <= 0:
         return 0.0
     base, slope, fallback, _measured = _compute_profile(vendor)
+    slope = _COMPUTE_ARCH_SLOPE.get((arch or "").strip().lower(), slope)
     ub_mult = max(0.25, float(ubatch or _COMPUTE_REF_UBATCH) / _COMPUTE_REF_UBATCH)
     mib = base + slope * (total_ctx / 1024.0) * ub_mult
     if not pipeline_parallel:
@@ -1699,7 +1715,7 @@ def analyze(*,
                                    ssm_state_size=ssm_state_size, **_swa,
                                    v_bytes_per_elem=v_bytes) / (1024 ** 3)
             # Scratch for one graph evaluation, allocated on EVERY card, growing with ctx.
-            comp_gb = compute_buffer_gb(total_ctx, ubatch, vendor=b.get("vendor", ""))
+            comp_gb = compute_buffer_gb(total_ctx, ubatch, vendor=b.get("vendor", ""), arch=arch)
             ctx_budget = budget - comp_gb * gpu_count
             ctx_caps = [c - comp_gb for c in card_caps]
             # The per-card test is handed to the search rather than applied to its answer, so
@@ -1938,7 +1954,7 @@ def analyze(*,
                                         v_bytes_per_elem=_cache_dtype_bytes(v_cache_type),
                                         card_ok=_moe_card_ok, swa=_swa,
                                         compute_gb_fn=lambda tc: compute_buffer_gb(
-                                            tc, ubatch, vendor=(rec_backend or {}).get("vendor", "")),
+                                            tc, ubatch, vendor=(rec_backend or {}).get("vendor", ""), arch=arch),
                                         gpu_count=gpu_count)
             presets = _presets_from_frontier(frontier, recommended.name, layers, native_ctx)
             frontier_opts = _frontier_options(frontier, recommended.name, layers, dense=False)
@@ -1947,6 +1963,16 @@ def analyze(*,
                 _saved = _preset_for_saved_ctx(presets, current_section, n_sessions)
                 if _saved is not None and _saved.ctx <= _default.ctx:
                     _saved = None   # the default already matches or beats what is configured
+                if _saved is not None:
+                    # Hold the saved context at the LEAST offload the curve allows, not at the
+                    # next named preset. The three presets are coarse samples: a 512K section
+                    # sat just above Balanced (480K, 10 layers off) and the rule jumped to Long
+                    # context (1M, 23 layers off), halving decode (48.7 -> 28.4 tok/s measured)
+                    # to keep 32K of context nobody asked for. Frontier points ascend in ctx as
+                    # offload grows, so the smallest one holding the saved ctx is the cheapest.
+                    _fine = _preset_for_saved_ctx(frontier_opts, current_section, n_sessions)
+                    if _fine is not None and _fine.speed_score > _saved.speed_score:
+                        _saved = _fine
                 chosen = next((p for p in presets if p.key == preset), _saved or _default)
                 active_preset = chosen.key
                 rec_ctx = chosen.ctx
@@ -1988,7 +2014,7 @@ def analyze(*,
                                      v_bytes_per_elem=_cache_dtype_bytes(v_cache_type),
                                      card_ok=_front_card_ok, swa=_swa,
                                      compute_gb_fn=lambda tc: compute_buffer_gb(
-                                         tc, ubatch, vendor=(rec_backend or {}).get("vendor", "")),
+                                         tc, ubatch, vendor=(rec_backend or {}).get("vendor", ""), arch=arch),
                                      gpu_count=gpu_count)
             presets = _presets_from_dense_frontier(dfront, recommended.name, layers)
             frontier_opts = _frontier_options(dfront, recommended.name, layers, dense=True)

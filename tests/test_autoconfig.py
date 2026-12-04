@@ -407,3 +407,41 @@ def test_split_blockers_names_cpu_routers_without_a_pinned_none(monkeypatch):
     assert fit.split_blockers() == ["llama-voice"]
     cmds["llama-voice"] += ["-sm", "none"]
     assert fit.split_blockers() == []
+
+
+class TestQwen4Calibration:
+    """2026-12-04, Qwen4-35B-A3B-Q8_0 on 2x R9700: the 7.81 MiB/1K compute slope was 2.7x the
+    qwen4exp graph's, and the saved-ctx rule escalated 512K to the 1M preset (28 vs 49 tok/s)."""
+
+    def test_qwen4exp_slope_matches_measurement(self):
+        # llama.cpp asked for 5903 MiB (pipeline-parallel) at 1M, ubatch 1024; the estimate must
+        # sit just above it, not at the 16 GB the generic slope gives.
+        mib = ac.compute_buffer_gb(1048576, ubatch=1024, pipeline_parallel=True, arch="qwen4exp") * 1024
+        assert 5903 <= mib <= 6500
+        assert ac.compute_buffer_gb(704512, ubatch=1024, pipeline_parallel=True, arch="qwen4exp") * 1024 >= 3814
+
+    def test_other_archs_keep_the_vendor_slope(self):
+        assert ac.compute_buffer_gb(65536, arch="llama") == ac.compute_buffer_gb(65536)
+        assert ac.compute_buffer_gb(65536, arch="") == ac.compute_buffer_gb(65536)
+
+    def test_saved_ctx_just_above_balanced_does_not_jump_to_long(self):
+        kw = dict(summary=dense_summary(block_count=48, context_length=262144, expert_count=64),
+                  file_size=60 * GiB, backends=backend())
+        base = ac.analyze(**kw)
+        named = {p.key: p for p in base.presets}
+        bal, long_ = named["balanced"], named["long-ctx"]
+        assert bal.ctx < long_.ctx
+        saved = bal.ctx + 4096          # a little more than Balanced holds
+        assert saved < long_.ctx
+        r = ac.analyze(current_section={"ctx-size": str(saved)}, **kw)
+        held = int(r.values["ctx-size"])
+        assert held >= saved                       # never a silent downgrade
+        assert held < long_.ctx                    # ...but no jump to the whole next preset
+        assert r.active_preset != "long-ctx"
+
+    def test_saved_ctx_a_named_preset_holds_exactly_still_picks_it(self):
+        kw = dict(summary=dense_summary(block_count=48, context_length=262144, expert_count=64),
+                  file_size=60 * GiB, backends=backend())
+        long_ = {p.key: p for p in ac.analyze(**kw).presets}["long-ctx"]
+        r = ac.analyze(current_section={"ctx-size": str(long_.ctx)}, **kw)
+        assert int(r.values["ctx-size"]) == long_.ctx
