@@ -233,6 +233,13 @@ def strata_held_cards() -> tuple[int, ...]:
         if client is None:
             return ()
         for c in client.containers.list(filters={"label": f"ai-lab.engine={strata_engine.ENGINE}"}):
+            # A PARKED Strata (container up, /health loaded:false) has given its VRAM back and
+            # holds no card. Counting it as holding its pin made autoconfig zero both R9700s
+            # whenever Strata sat parked behind llama, so every model "fit nowhere": on
+            # 2026-12-04 Qwen4-35B-A3B got a section with no ctx and ngl 999, which OOMed
+            # mid-reply. No answer (None, e.g. mid-start) keeps the conservative pinned cards.
+            if strata_loaded(c.name) is False:
+                continue
             sel = strata_engine.read_pin()
             if sel:
                 return tuple(int(x) for x in sel.split(","))
