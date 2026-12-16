@@ -264,6 +264,137 @@ def catalog(container: str = "strata", force: bool = False) -> list[Tier]:
     return out
 
 
+# ---------------------------------------------------------------- the launcher's own families
+#
+# setup.FAMILIES (the catalog above) is only Qwen3.8-Flash-Next. From 0.2.2x Strata's launcher also
+# runs other models - Qwen4-35B-A3B (0.2.26), Inkling 2 Mini, Ling-3.2-Air, Hy4-Flash - from a
+# registry of their own, which the catalog cannot see. Their installs still land in the install
+# folder as strata-<family>-<model>.json, so a tag splits on the family name, and the wrapper
+# (entrypoint-0.2.sh) starts any of them from FAMILY / MODEL like the rest.
+#
+# What they need that Flash-Next does not: settings of their own. strata.env's PARALLEL /
+# STRATA_SET / CONTEXT were tuned for Flash-Next and stop these engines (Inkling died on an
+# inherited --conversation-cache-mib, 2026-11-27), so the wrapper sources
+# ./strata/model-env/<family>-<model>.env after strata.env, and "Use next start" writes one from
+# MODEL_ENV_DEFAULTS when the model has none. An existing file is the user's and is never rewritten.
+LAUNCHER_FAMILIES = ("qwen4-35b-a3b", "inkling-2-mini", "ling-3.2-air", "hy4-flash")
+
+MODEL_ENV_DEFAULTS: dict[str, dict[str, str]] = {
+    # 256K is what Qwen4 was trained on; above it Strata's setup adds experimental rope scaling.
+    "qwen4-35b-a3b": {"CONTEXT": "256k", "PARALLEL": "1", "STRATA_SET": ""},
+    # Measured 2026-11-27: one slot at 128K loads; four at 256K did not fit.
+    "inkling-2-mini": {"CONTEXT": "128k", "PARALLEL": "1", "STRATA_SET": "", "PRESET": "inkling"},
+}
+_MODEL_ENV_GENERIC = {"PARALLEL": "1", "STRATA_SET": ""}
+
+LAUNCHER_TITLES = {"qwen4-35b-a3b": "Qwen4-35B-A3B", "inkling-2-mini": "Inkling 2 Mini",
+                   "ling-3.2-air": "Ling-3.2-Air", "hy4-flash": "Hy4-Flash"}
+
+
+def launcher_pair(tag: str) -> tuple[str, str] | None:
+    """(family, model) for an install tag of a launcher family, None for any other tag.
+
+    The run config records neither, so the tag is the only source; the model comes back upper
+    case, which the launcher accepts for every family (`--model` is matched in any case)."""
+    t = (tag or "").strip().lower()
+    for fam in LAUNCHER_FAMILIES:
+        if t.startswith(fam + "-") and len(t) > len(fam) + 1:
+            return fam, t[len(fam) + 1:].upper()
+    return None
+
+
+def model_env_path(strata_dir, family: str, model: str):
+    from pathlib import Path
+    key = f"{family}-{model}".lower().replace("/", "_")
+    return Path(strata_dir) / "model-env" / f"{key}.env"
+
+
+def ensure_model_env(strata_dir, family: str, model: str) -> tuple[str | None, bool]:
+    """(path, written) of the per-model settings file for a launcher family; (None, False) for
+    any other family, which runs on strata.env alone. Never overwrites an existing file."""
+    if family not in LAUNCHER_FAMILIES or not (_NAME_RE.match(family) and _NAME_RE.match(model)):
+        return None, False
+    p = model_env_path(strata_dir, family, model)
+    if p.exists():
+        return str(p), False
+    vals = MODEL_ENV_DEFAULTS.get(family, _MODEL_ENV_GENERIC)
+    lines = [f"# {LAUNCHER_TITLES.get(family, family)} {model} on Strata. Sourced by entrypoint-0.2.sh after",
+             "# strata.env when FAMILY / MODEL name this model; what it sets wins. Written by Model Loader",
+             "# with its defaults; edit freely, the app never rewrites an existing file."]
+    lines += [f"{k}={v}" for k, v in vals.items()]
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_suffix(".env.tmp")
+        tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        tmp.replace(p)
+    except OSError:
+        return None, False
+    return str(p), True
+
+
+_LAUNCHER_CODE = r"""
+import json
+out = {}
+try:
+    from strata_control import qwen4_family as q
+    try:
+        builds = list(q.offered_builds("hip"))
+    except TypeError:
+        builds = list(q.offered_builds())
+    try:
+        default = q.default_build_for("hip")
+    except Exception:
+        default = ""
+    files = {}
+    for b in builds:
+        mf = getattr(q, "MODEL_FILES", {}).get(b)
+        files[b] = [mf] if mf else ["Qwen4-35B-A3B-%s-00001-of-00002.gguf" % b]
+    out["qwen4-35b-a3b"] = {"builds": builds, "default": default, "files": files}
+except Exception as e:
+    out["_error"] = str(e)[:200]
+print(json.dumps(out))
+"""
+_launcher_cache: tuple[float, dict] | None = None
+
+
+def launcher_catalog(container: str = "strata", force: bool = False) -> dict[str, dict]:
+    """{family: {"title", "builds": [model, ...], "default": model, "files": {model: [first file]}}}
+    for the launcher families the engine in `container` offers on this card. Read from the engine
+    (Strata's qwen4_family), cached like catalog(); empty when the engine is not running."""
+    global _launcher_cache
+    now = time.time()
+    if not force and _launcher_cache and now - _launcher_cache[0] < _CATALOG_TTL_S:
+        raw = _launcher_cache[1]
+    else:
+        raw = _docker_exec_json(container, _LAUNCHER_CODE) or {}
+        if raw and any(k != "_error" for k in raw):
+            _launcher_cache = (now, raw)
+    out = {}
+    for fam, d in raw.items():
+        if fam.startswith("_") or not isinstance(d, dict):
+            continue
+        out[fam] = {"title": LAUNCHER_TITLES.get(fam, fam), "builds": list(d.get("builds") or []),
+                    "default": d.get("default") or "", "files": dict(d.get("files") or {})}
+    return out
+
+
+def launcher_downloaded(cat: dict[str, dict], data_dir=None) -> dict[str, set[str]]:
+    """{family: {model, ...}} whose first model file is complete in Strata's own model folder
+    (Strata-data/models/<family>/). A download still running leaves a .part beside the name."""
+    from pathlib import Path
+    from . import strata as strata_engine
+    root = Path(data_dir) if data_dir else strata_engine.live_data_dir()
+    out: dict[str, set[str]] = {}
+    for fam, d in cat.items():
+        folder = root / "Strata-data" / "models" / fam
+        have = set()
+        for model, names in (d.get("files") or {}).items():
+            if names and all((folder / n).is_file() for n in names):
+                have.add(model)
+        out[fam] = have
+    return out
+
+
 def _repo_from_hf(url: str) -> str:
     """"owner/name" out of a family's Hub URL, which carries a path and placeholders after it."""
     m = re.search(r"huggingface\.co/([^/]+/[^/{}]+)", url or "")

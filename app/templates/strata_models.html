@@ -84,8 +84,13 @@
              the note and the button stays. #}
           {% set ct = tier_by_tag.get(tag) %}
           <form hx-post="/strata/select" hx-target="find .form-note" hx-swap="innerHTML" class="inline">
+            {% if d.launcher %}
+            <input type="hidden" name="family" value="{{ d.launcher[0] }}">
+            <input type="hidden" name="model" value="{{ d.launcher[1] }}">
+            {% else %}
             <input type="hidden" name="family" value="{{ ct.family if ct else ('unsloth' if tag.startswith('unsloth-') else ('swift' if tag.startswith('swift-') else ('coder' if tag.startswith('coder-') else 'qwen'))) }}">
             <input type="hidden" name="model" value="{{ ct.model if ct else (tag.split('-', 1)[1]|upper if '-' in tag else tag|upper) }}">
+            {% endif %}
             <button {% if d.missing %}disabled title="Its source files are missing, so this would fail to start"{% endif %}
                     class="rounded-md border px-2 py-1 text-xs
                            {% if d.missing %}cursor-not-allowed border-slate-200 dark:border-slate-700 text-slate-400
@@ -156,6 +161,43 @@
   </table>
 </div>
 {% endif %}
+
+{# Models Strata's launcher runs from its own registry (Qwen4-35B-A3B since 0.2.26), which the
+   catalog below cannot see. Strata downloads a build itself at the first start that names it, so
+   "Use next start" is also the install; the per-model settings file it writes keeps strata.env's
+   Flash-Next engine flags away from it. #}
+{% for fam, L in launcher.items() %}
+{% set have = launcher_have.get(fam, []) %}
+<h3 class="mt-5 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">{{ L.title }} <span class="normal-case font-normal">· Strata's own builds</span></h3>
+<div class="mt-2 overflow-x-auto rounded-md border border-slate-200 dark:border-slate-700">
+  <table class="w-full text-sm">
+    <tbody class="divide-y divide-slate-200 dark:divide-slate-700">
+    {% for b in L.builds %}
+      {% set is_next = selection.FAMILY == fam and (selection.MODEL or '')|lower == b|lower %}
+      <tr class="{% if is_next %}bg-slate-50 dark:bg-slate-800/50{% endif %}">
+        <td class="px-3 py-2">
+          <span class="font-mono text-xs">{{ b }}</span>
+          {% if b == L.default %}<span class="ml-1 rounded bg-slate-100 dark:bg-slate-700 px-1 text-[10px] uppercase">Strata's pick</span>{% endif %}
+          {% if is_next %}<span class="ml-1 text-xs text-slate-500 dark:text-slate-400">next start</span>{% endif %}
+        </td>
+        <td class="px-3 py-2 text-slate-500 dark:text-slate-400">
+          {% if b in have %}<span class="text-emerald-600 dark:text-emerald-400">downloaded</span>
+          {% else %}downloads at its first start{% endif %}
+        </td>
+        <td class="px-3 py-2 text-right">
+          <form hx-post="/strata/select" hx-target="find .form-note" hx-swap="innerHTML" class="inline">
+            <input type="hidden" name="family" value="{{ fam }}">
+            <input type="hidden" name="model" value="{{ b }}">
+            <button class="rounded-md border border-slate-300 dark:border-slate-600 px-2 py-1 text-xs hover:bg-slate-50 dark:hover:bg-slate-700">Use next start</button>
+            <span class="form-note"></span>
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endfor %}
 
 <!-- tuning ---------------------------------------------------------------- -->
 {% if tuning_tag %}
