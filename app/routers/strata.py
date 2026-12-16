@@ -47,7 +47,13 @@ def _strata_state() -> dict:
     prov = strata_models.provenance()
     for tag, d in inst.items():
         d["about"] = strata_models.describe_install(tag, prov)
+        # A launcher family's install (Qwen4, Inkling) is not in the catalog, so the row's button
+        # cannot take its pair from tier_by_tag; the tag is the only record of it.
+        d["launcher"] = strata_models.launcher_pair(tag)
+    launcher = strata_models.launcher_catalog(STRATA_CONTAINER)
     return {
+        "launcher": launcher,
+        "launcher_have": strata_models.launcher_downloaded(launcher, STRATA_DATA) if launcher else {},
         "tiers": tiers,
         "installed": inst,
         "downloaded": _not_set_up(tiers, inst),
@@ -105,6 +111,9 @@ def selection_for_tag(tag: str) -> tuple[str, str, str] | None:
     t = next((t for t in tiers if t.install_tag == tag), None)
     if t is not None:
         return t.family, t.model, ""
+    lp = strata_models.launcher_pair(tag)
+    if lp is not None:
+        return lp[0], lp[1], ""
     # Engine stopped (no catalog) or rolled back past this tier: the install's own record, then
     # the slot name, which is right for every family but Gyro.
     p = strata_models.provenance().get(tag) or {}
@@ -121,6 +130,12 @@ def apply_selection(family: str, model: str, gguf_dir: str = "") -> tuple[bool, 
     ok, msg = strata_models.set_selection(STRATA_ENV_FILE, family, model, gguf_dir)
     if not ok:
         return ok, msg
+    # A launcher family (Qwen4, Inkling) needs its own settings, or the start inherits the
+    # Flash-Next ones in strata.env and stops; the wrapper reads this file after strata.env.
+    env_path, written = strata_models.ensure_model_env(os.path.dirname(STRATA_ENV_FILE), family, model)
+    if env_path:
+        msg += (f"; wrote its settings to model-env/{os.path.basename(env_path)}" if written
+                else f"; its settings: model-env/{os.path.basename(env_path)}")
     # A hash-pinned family's shards in ./models: hash them now and leave setup's finish marks,
     # because Strata cannot write there and would otherwise re-hash them on every start.
     root = strata_models._PATH_VIEWS[0][0]
