@@ -273,8 +273,8 @@ def router_set_autoswitch(request: Request, engine: str = Form(...), on: str = F
 
 @router.post("/router/compare", response_class=HTMLResponse)
 def router_compare(request: Request, range: str = Form("7d"), headline: str = Form(""),
-                   kwh_price: str = Form("")) -> HTMLResponse:
-    """Save the comparison's headline model and electricity price; re-render the panel.
+                   kwh_price: str = Form(""), rig_cost: str = Form("")) -> HTMLResponse:
+    """Save the comparison's headline model, electricity price and rig cost; re-render the panel.
 
     Both are this instance's own settings and drive nothing on the host, so the route sits under
     /router/ with the rest (exempt from the read-only guard).
@@ -286,6 +286,13 @@ def router_compare(request: Request, range: str = Form("7d"), headline: str = Fo
             v = float(kwh_price.strip().lstrip("$"))
             if 0 <= v < 10:
                 db.set_setting("router.kwh_price", f"{v:g}")
+        except ValueError:
+            pass
+    if rig_cost.strip():
+        try:
+            v = float(rig_cost.strip().lstrip("$").replace(",", ""))
+            if 0 <= v < 1e7:
+                db.set_setting("router.rig_cost", f"{v:.2f}")
         except ValueError:
             pass
     if range not in {k for k, _l, _s in ROUTER_RANGES}:

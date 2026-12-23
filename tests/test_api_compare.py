@@ -6,6 +6,7 @@ panel's settings round-trip.
 """
 from __future__ import annotations
 
+import time
 from datetime import date, datetime, timezone
 
 import pytest
@@ -98,23 +99,85 @@ def test_rollups_are_priced_short_and_reported(rdb):
     assert out["requests"] == 3 and out["unsized_input"] == 600_000
 
 
-def test_compare_headline_local_cost_and_ordering(rdb, monkeypatch):
-    rec(OFF, 100_000, 90_000, 10_000)
+def box(monkeypatch, wh, metered):
+    """Stub the whole-box meter: (Wh, metered seconds) for any window."""
+    from app import energy
+    monkeypatch.setattr(energy, "box_energy", lambda since: (wh, metered))
+
+
+def test_compare_local_cost_is_whole_box_energy(rdb, monkeypatch):
+    now = time.time()
+    rec(now - 10 * 86400, 100_000, 90_000, 10_000)        # data starts 10 days ago
     settings = {"router.kwh_price": "0.30", "router.compare_headline": "gpt-6.3-astra"}
     monkeypatch.setattr(db, "get_setting", lambda k, d="": settings.get(k, d))
-    out = ac.compare(0.0, {"energy_wh": 2000.0, "energy_n": 1}, date(2026, 12, 23))
+    # meter saw half the 10 days, drawing 1 kW: 5 days * 24 kWh = 120 kWh seen, 240 kWh filled
+    box(monkeypatch, 120_000.0, 5 * 86400.0)
+    out = ac.compare(now - 30 * 86400, {"energy_wh": 2000.0, "energy_n": 1}, date(2026, 12, 23))
     assert out["headline"]["key"] == "gpt-6.3-astra"
-    assert out["local_cost"] == pytest.approx(0.60) and out["kwh"] == pytest.approx(2.0)
+    assert out["kwh"] == pytest.approx(240.0, rel=1e-3)          # span is the data's 10 days, not 30
+    assert out["box_coverage"] == pytest.approx(0.5, rel=1e-3)
+    assert out["local_cost"] == pytest.approx(72.0, rel=1e-3)
+    assert out["req_kwh"] == pytest.approx(2.0) and out["req_cost"] == pytest.approx(0.60)
     costs = [r["cost"] for r in out["rows"]]
     assert costs == sorted(costs, reverse=True) and out["rows"][0]["bar"] == 100.0
-    assert out["multiple"] == pytest.approx(out["headline"]["cost"] / 0.60)
+
+
+def test_no_meter_readings_means_no_local_cost(rdb, monkeypatch):
+    rec(time.time() - 86400, 1_000, 0, 1_000)
+    box(monkeypatch, 0.0, 0.0)
+    out = ac.compare(0.0, {"energy_wh": 0, "energy_n": 0}, date(2026, 12, 23))
+    assert out["kwh"] == 0.0 and out["local_cost"] == 0.0 and out["multiple"] is None
+
+
+def test_breakeven_progress_and_projection(rdb, monkeypatch):
+    now = time.time()
+    # 60 days of history; every day 1M output tokens (= $10/day on Sonnet 5.6)
+    for d in range(60):
+        rec(now - (d + 0.5) * 86400, 1_000, 1_000, 1_000_000)
+    settings = {"router.kwh_price": "0.10", "router.rig_cost": "1000"}
+    monkeypatch.setattr(db, "get_setting", lambda k, d="": settings.get(k, d))
+    box(monkeypatch, 10_000.0, 86400.0)             # 10 kWh/day average = $1/day
+    b = ac.breakeven("claude-sonnet-5-6", 0.10, now=now, day=date(2026, 12, 23))
+    assert b["ready"] and b["rig_cost"] == 1000.0
+    assert b["api_all"] == pytest.approx(600.0, rel=1e-3)
+    assert b["elec_all"] == pytest.approx(60.0, rel=1e-2)
+    assert b["net_all"] == pytest.approx(540.0, rel=1e-2)
+    assert b["progress"] == pytest.approx(54.0, rel=1e-2)
+    assert b["per_day"] == pytest.approx(9.0, rel=1e-2)   # last 30 days: $300 API - $30 power
+    assert b["days_left"] == pytest.approx(460.0 / 9.0, rel=2e-2)
+    assert b["date"] and not b.get("paid_off")
+
+
+def test_breakeven_paid_off_and_never(rdb, monkeypatch):
+    now = time.time()
+    rec(now - 5 * 86400, 1_000, 1_000, 10_000_000)       # $100 on Sonnet
+    settings = {"router.rig_cost": "50"}
+    monkeypatch.setattr(db, "get_setting", lambda k, d="": settings.get(k, d))
+    box(monkeypatch, 0.0, 0.0)
+    b = ac.breakeven("claude-sonnet-5-6", 0.10, now=now, day=date(2026, 12, 23))
+    assert b["paid_off"] and b["beyond"] == pytest.approx(50.0, rel=1e-3)
+    settings["router.rig_cost"] = "5000"
+    box(monkeypatch, 1_000_000.0, 86400.0)               # 1,000 kWh/day: power beats savings
+    b = ac.breakeven("claude-sonnet-5-6", 0.10, now=now, day=date(2026, 12, 23))
+    assert b["per_day"] < 0 and "date" not in b and not b.get("paid_off")
+
+
+def test_breakeven_without_history_or_cost(rdb, monkeypatch):
+    monkeypatch.setattr(db, "get_setting", lambda k, d="": d)
+    assert ac.breakeven("claude-sonnet-5-6", 0.1)["ready"] is False
+    rec(time.time() - 86400, 1_000, 0, 1_000)
+    box(monkeypatch, 0.0, 0.0)
+    b = ac.breakeven("claude-sonnet-5-6", 0.1)
+    assert b["ready"] and "progress" not in b
 
 
 def test_bad_settings_fall_back(rdb, monkeypatch):
-    settings = {"router.kwh_price": "lots", "router.compare_headline": "no-such-model"}
+    settings = {"router.kwh_price": "lots", "router.compare_headline": "no-such-model",
+                "router.rig_cost": "a lot"}
     monkeypatch.setattr(db, "get_setting", lambda k, d="": settings.get(k, d))
     assert ac.kwh_price() == ac.DEFAULT_KWH_PRICE
     assert ac.headline_key() == ac.DEFAULT_HEADLINE
+    assert ac.rig_cost() == 0.0
 
 
 def test_every_model_has_prices_and_a_class():
@@ -128,10 +191,12 @@ def test_router_page_shows_panel_and_post_saves(web):  # noqa: F811
     page = web.get("/router").text
     assert "What this would have cost" in page and "No requests in the last 7 days" in page
     r = web.post("/router/compare", data={"range": "30d", "headline": "claude-opus-5-6",
-                                          "kwh_price": "$0.31"})
+                                          "kwh_price": "$0.31", "rig_cost": "$9,999,999"})
     assert r.status_code == 200 and 'id="api-compare"' in r.text
     assert db.get_setting("router.compare_headline") == "claude-opus-5-6"
     assert db.get_setting("router.kwh_price") == "0.31"
+    assert db.get_setting("router.rig_cost") == "9999999.00"
+    assert ac.rig_cost() == 9_999_999.0
     assert "No requests in the last 30 days" in r.text
     # nonsense is ignored, not stored
     web.post("/router/compare", data={"headline": "nope", "kwh_price": "-4"})
