@@ -54,7 +54,7 @@ def _strata_state() -> dict:
     return {
         "launcher": launcher,
         "launcher_have": strata_models.launcher_downloaded(launcher, STRATA_DATA) if launcher else {},
-        # The user's own builds of a launcher family (the uncensored Mistral 5 Nano), each in a
+        # The user's own builds of a launcher family (an abliterated Glimmer), each in a
         # folder of its own that "Use next start" passes as GGUF_DIR.
         "launcher_variants": strata_models.launcher_variants(launcher, STRATA_DATA) if launcher else {},
         "tiers": tiers,

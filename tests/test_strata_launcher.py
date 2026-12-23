@@ -74,66 +74,96 @@ def test_apply_selection_writes_model_env(tmp_path, monkeypatch):
     assert "model-env/qwen4-35b-a3b-ud-q4_k_xl.env" in msg
 
 
-# ---------------------------------------------------------------- Mistral 5 Nano (NemoChonk)
+# ---------------------------------------------------------------- Muse-Glimmer 1.5 30B
 
-def test_launcher_pair_keeps_nemochonk_build_case():
-    # NemoChonk's launcher matches --model exactly: "Ultra", not "ULTRA".
-    assert sm.launcher_pair("nemochonk-ultra") == ("nemochonk", "Ultra")
-    assert sm.launcher_pair("nemochonk-compact") == ("nemochonk", "Compact")
-    assert sm.launcher_pair("nemochonk-gsq-3.0") == ("nemochonk", "GSQ-3.0")
-
-
-def test_ensure_model_env_nemochonk_defaults(tmp_path):
-    path, written = sm.ensure_model_env(tmp_path, "nemochonk", "Ultra")
-    assert written and path.endswith("model-env/nemochonk-ultra.env")
-    body = (tmp_path / "model-env" / "nemochonk-ultra.env").read_text()
-    assert "Mistral 5 Nano Ultra" in body
-    assert "CONTEXT=256k" in body and "PARALLEL=1" in body and "STRATA_SET=\n" in body
+def test_nemochonk_is_no_longer_offered(tmp_path):
+    # Mistral 5 Nano was removed on the user's word (2026-12-23).
+    assert "nemochonk" not in sm.LAUNCHER_FAMILIES
+    assert sm.launcher_pair("nemochonk-ultra") is None
+    assert sm.ensure_model_env(tmp_path, "nemochonk", "Ultra") == (None, False)
 
 
-def _nano_cat():
-    return {"nemochonk": {"files": {"Ultra": ["NemoChonk-Nano-95B-A7B-Ultra.strata"],
-                                    "Compact": ["NemoChonk-Nano-95B-A7B-Compact.strata"]}}}
+def test_launcher_pair_glimmer():
+    assert sm.launcher_pair("glimmer-ud-q4_k_xl") == ("glimmer", "UD-Q4_K_XL")
+    assert sm.launcher_pair("glimmer-gsq-rco-iq3_s") == ("glimmer", "GSQ-RCO-IQ3_S")
 
 
-def test_launcher_variants_finds_staged_builds(tmp_path):
-    models = tmp_path / "Strata-data" / "models"
-    stock = models / "nemochonk"
-    heretic = models / "nemochonk-heretic"
-    partial = models / "nemochonk-half"
-    for d in (stock, heretic, partial):
-        d.mkdir(parents=True)
-    (stock / "NemoChonk-Nano-95B-A7B-Ultra.strata").write_bytes(b"x")
-    (heretic / "NemoChonk-Nano-95B-A7B-Ultra.strata").write_bytes(b"x")
-    (heretic / "SOURCE").write_text("CreeJee/Concise-NemoChonk-Nano-95B-A7B-Heretic-Uncensored-Strata\nmore\n")
-    (partial / "NemoChonk-Nano-95B-A7B-Ultra.strata").write_bytes(b"x")
-    (partial / "NemoChonk-Nano-95B-A7B-Ultra.strata.part").write_bytes(b"x")
-    (models / "nemochonk-empty").mkdir()
-    (models / "qwen4-35b-a3b").mkdir()
-    got = sm.launcher_variants(_nano_cat(), tmp_path)
-    # The stock folder is the family's own; only <family>-<name> folders with a finished build count.
-    assert got == {"nemochonk": [{
-        "name": "heretic", "builds": ["Ultra"],
-        "source": "CreeJee/Concise-NemoChonk-Nano-95B-A7B-Heretic-Uncensored-Strata",
-        "dir": "/data/Strata-data/models/nemochonk-heretic"}]}
-    # The stock build still reads as downloaded from its own folder.
-    assert sm.launcher_downloaded(_nano_cat(), tmp_path) == {"nemochonk": {"Ultra"}}
+def test_ensure_model_env_glimmer_defaults(tmp_path):
+    path, written = sm.ensure_model_env(tmp_path, "glimmer", "UD-Q4_K_XL")
+    assert written and path.endswith("model-env/glimmer-ud-q4_k_xl.env")
+    body = (tmp_path / "model-env" / "glimmer-ud-q4_k_xl.env").read_text()
+    assert "Muse-Glimmer 1.5 30B UD-Q4_K_XL" in body
+    assert "CONTEXT=128k" in body and "PARALLEL=1" in body and "STRATA_SET=\n" in body
+
+
+def _glimmer_cat():
+    return {"glimmer": {"files": {
+        "UD-Q4_K_XL": ["Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf"],
+        "UD-Q5_K_XL": ["Muse-Glimmer-1.5-30B-UD-Q5_K_XL.gguf"],
+        "Q8_0": ["Muse-Glimmer-1.5-30B-Q8_0.gguf"]}}}
+
+
+def _models(tmp_path):
+    m = tmp_path / "Strata-data" / "models"
+    m.mkdir(parents=True)
+    return m
+
+
+def test_launcher_variants_official_name(tmp_path):
+    d = _models(tmp_path) / "glimmer-mine"
+    d.mkdir()
+    (d / "Muse-Glimmer-1.5-30B-Q8_0.gguf").write_bytes(b"x")
+    (d / "SOURCE").write_text("someone/Glimmer-Q8\nmore\n")
+    assert sm.launcher_variants(_glimmer_cat(), tmp_path) == {"glimmer": [{
+        "name": "mine", "builds": ["Q8_0"], "source": "someone/Glimmer-Q8",
+        "dir": "/data/Strata-data/models/glimmer-mine"}]}
+
+
+def test_launcher_variants_own_name_gguf(tmp_path):
+    # An abliterated file keeps its own name; its build is read off the end of it, and the
+    # drafter / vision companions beside it are not models.
+    d = _models(tmp_path) / "glimmer-chips"
+    d.mkdir()
+    (d / "Muse-Glimmer-1.5-30B-CHiPS-Abliterated-UD-Q4_K_XL.gguf").write_bytes(b"x")
+    (d / "dflash-Muse-Glimmer-1.5-30B-Q4_K.gguf").write_bytes(b"x")
+    (d / "mmproj-Muse-Glimmer-1.5-30B-Q8_0.gguf").write_bytes(b"x")
+    got = sm.launcher_variants(_glimmer_cat(), tmp_path)
+    assert got["glimmer"][0]["name"] == "chips" and got["glimmer"][0]["builds"] == ["UD-Q4_K_XL"]
+    assert got["glimmer"][0]["source"] == ""
+
+
+def test_launcher_variants_skips_unfinished_and_ambiguous(tmp_path):
+    m = _models(tmp_path)
+    part = m / "glimmer-part"
+    part.mkdir()
+    (part / "X-UD-Q4_K_XL.gguf").write_bytes(b"x")
+    (part / "X-UD-Q4_K_XL.gguf.part").write_bytes(b"x")
+    two = m / "glimmer-two"
+    two.mkdir()
+    (two / "A-UD-Q4_K_XL.gguf").write_bytes(b"x")
+    (two / "B-Q8_0.gguf").write_bytes(b"x")
+    odd = m / "glimmer-odd"
+    odd.mkdir()
+    (odd / "something-else.gguf").write_bytes(b"x")
+    (m / "glimmer").mkdir()                      # the family's own folder is not a variant
+    (m / "glimmer" / "Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf").write_bytes(b"x")
+    assert sm.launcher_variants(_glimmer_cat(), tmp_path) == {}
+    assert sm.launcher_downloaded(_glimmer_cat(), tmp_path) == {"glimmer": {"UD-Q4_K_XL"}}
 
 
 def test_launcher_variants_without_models_folder(tmp_path):
-    assert sm.launcher_variants(_nano_cat(), tmp_path) == {}
+    assert sm.launcher_variants(_glimmer_cat(), tmp_path) == {}
 
 
 def test_apply_selection_points_at_variant_folder(tmp_path, monkeypatch):
     env = tmp_path / "strata.env"
     env.write_text("GPUS=0,1\nFAMILY=unsloth\nMODEL=UD-Q4_K_XL\nGGUF_DIR=\n")
     monkeypatch.setattr(strata_router, "STRATA_ENV_FILE", str(env))
-    ok, msg = strata_router.apply_selection("nemochonk", "Ultra", "/data/Strata-data/models/nemochonk-heretic")
+    ok, msg = strata_router.apply_selection("glimmer", "UD-Q4_K_XL", "/data/Strata-data/models/glimmer-chips")
     assert ok, msg
     text = env.read_text()
-    assert "FAMILY=nemochonk" in text and "MODEL=Ultra" in text
-    assert "GGUF_DIR=/data/Strata-data/models/nemochonk-heretic" in text
-    assert (tmp_path / "model-env" / "nemochonk-ultra.env").exists()
-    # Back to the stock build clears the folder.
-    ok, _ = strata_router.apply_selection("nemochonk", "Ultra", "")
+    assert "FAMILY=glimmer" in text and "MODEL=UD-Q4_K_XL" in text
+    assert "GGUF_DIR=/data/Strata-data/models/glimmer-chips" in text
+    assert (tmp_path / "model-env" / "glimmer-ud-q4_k_xl.env").exists()
+    ok, _ = strata_router.apply_selection("glimmer", "UD-Q4_K_XL", "")
     assert ok and "GGUF_DIR=\n" in env.read_text()

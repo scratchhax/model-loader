@@ -277,27 +277,23 @@ def catalog(container: str = "strata", force: bool = False) -> list[Tier]:
 # inherited --conversation-cache-mib, 2026-11-27), so the wrapper sources
 # ./strata/model-env/<family>-<model>.env after strata.env, and "Use next start" writes one from
 # MODEL_ENV_DEFAULTS when the model has none. An existing file is the user's and is never rewritten.
-LAUNCHER_FAMILIES = ("qwen4-35b-a3b", "inkling-2-mini", "ling-3.2-air", "hy4-flash", "nemochonk")
-
-# Families whose launcher matches --model in exact case only. A tag comes back lower case, so
-# launcher_pair restores the build's own spelling from this list (NemoChonk's are "Ultra" /
-# "Compact"; "ULTRA" is not one of its builds).
-_LAUNCHER_BUILD_CASE: dict[str, tuple[str, ...]] = {"nemochonk": ("Ultra", "Compact")}
+# Mistral 5 Nano (nemochonk) was listed here from PR #181 and removed on the user's word the same
+# day (2026-12-23, "it kinda sucked"); Strata still runs it, this app no longer offers it.
+LAUNCHER_FAMILIES = ("qwen4-35b-a3b", "inkling-2-mini", "ling-3.2-air", "hy4-flash", "glimmer")
 
 MODEL_ENV_DEFAULTS: dict[str, dict[str, str]] = {
     # 256K is what Qwen4 was trained on; above it Strata's setup adds experimental rope scaling.
     "qwen4-35b-a3b": {"CONTEXT": "256k", "PARALLEL": "1", "STRATA_SET": ""},
     # Measured 2026-11-27: one slot at 128K loads; four at 256K did not fit.
     "inkling-2-mini": {"CONTEXT": "128k", "PARALLEL": "1", "STRATA_SET": "", "PRESET": "inkling"},
-    # Mistral 5 Nano, measured 2026-12-23 on 0.2.40: Ultra at 256K, one slot, sits on card 0
-    # (31.8 GB) and reads a 200K prompt fine. Its 1M context is untested here.
-    "nemochonk": {"CONTEXT": "256k", "PARALLEL": "1", "STRATA_SET": ""},
+    # Muse-Glimmer 1.5 30B: Strata's own default context (128K), one slot.
+    "glimmer": {"CONTEXT": "128k", "PARALLEL": "1", "STRATA_SET": ""},
 }
 _MODEL_ENV_GENERIC = {"PARALLEL": "1", "STRATA_SET": ""}
 
 LAUNCHER_TITLES = {"qwen4-35b-a3b": "Qwen4-35B-A3B", "inkling-2-mini": "Inkling 2 Mini",
                    "ling-3.2-air": "Ling-3.2-Air", "hy4-flash": "Hy4-Flash",
-                   "nemochonk": "Mistral 5 Nano"}
+                   "glimmer": "Muse-Glimmer 1.5 30B"}
 
 
 def launcher_pair(tag: str) -> tuple[str, str] | None:
@@ -308,9 +304,7 @@ def launcher_pair(tag: str) -> tuple[str, str] | None:
     t = (tag or "").strip().lower()
     for fam in LAUNCHER_FAMILIES:
         if t.startswith(fam + "-") and len(t) > len(fam) + 1:
-            model = t[len(fam) + 1:]
-            exact = next((b for b in _LAUNCHER_BUILD_CASE.get(fam, ()) if b.lower() == model), None)
-            return fam, exact or model.upper()
+            return fam, t[len(fam) + 1:].upper()
     return None
 
 
@@ -364,16 +358,12 @@ try:
 except Exception as e:
     out["_error"] = str(e)[:200]
 try:
-    from strata_control import nemochonk_family as n
-    try:
-        builds = list(n.offered_builds())
-    except Exception:
-        builds = list(n.BUILDS)
-    names = getattr(n, "ALL_MODEL_FILES", None) or n.MODEL_FILES
-    out["nemochonk"] = {"builds": builds, "default": getattr(n, "DEFAULT_BUILD", ""),
-                        "files": {b: [names[b]] for b in builds if names.get(b)}}
+    from strata_control import glimmer_family as g
+    builds = list(g.BUILDS)
+    out["glimmer"] = {"builds": builds, "default": getattr(g, "DEFAULT_BUILD", ""),
+                      "files": {b: [g.MODEL_FILES[b]] for b in builds if g.MODEL_FILES.get(b)}}
 except Exception as e:
-    out["_error_nemochonk"] = str(e)[:200]
+    out["_error_glimmer"] = str(e)[:200]
 print(json.dumps(out))
 """
 _launcher_cache: tuple[float, dict] | None = None
@@ -402,11 +392,13 @@ def launcher_catalog(container: str = "strata", force: bool = False) -> dict[str
 
 def launcher_variants(cat: dict[str, dict], data_dir=None) -> dict[str, list[dict]]:
     """{family: [{"name", "dir", "builds", "source"}]}: the user's own builds of a launcher family,
-    staged beside Strata's folder as Strata-data/models/<family>-<name>/ under the build's
-    official file name (Strata's setup refuses any other name for NemoChonk), with the build's
+    staged beside Strata's folder as Strata-data/models/<family>-<name>/, with the build's
     companions next to it. "dir" is that folder as the container sees it, for GGUF_DIR; "source"
     is the first line of an optional SOURCE file there, naming where the build came from.
-    A build counts only when its file is complete (no .part left beside it)."""
+
+    A folder holds a build under its official file name, or as its one GGUF under a name of its
+    own that ends in the build ("...-CHiPS-Abliterated-UD-Q4_K_XL.gguf"), which Strata's Glimmer
+    setup adopts as the folder's model. A file counts only when complete (no .part beside it)."""
     from pathlib import Path
     from . import strata as strata_engine
     root = (Path(data_dir) if data_dir else strata_engine.live_data_dir()) / "Strata-data" / "models"
@@ -420,9 +412,12 @@ def launcher_variants(cat: dict[str, dict], data_dir=None) -> dict[str, list[dic
             name = folder.name[len(fam) + 1:]
             if not folder.name.startswith(fam + "-") or not _NAME_RE.match(name):
                 continue
-            builds = [b for b, names in (d.get("files") or {}).items()
-                      if names and all((folder / n).is_file() and not (folder / (n + ".part")).exists()
-                                       for n in names)]
+            files = d.get("files") or {}
+            builds = [b for b, names in files.items()
+                      if names and all(_complete(folder / n) for n in names)]
+            if not builds:
+                b = _build_of_own_gguf(folder, list(files))
+                builds = [b] if b else []
             if not builds:
                 continue
             source = ""
@@ -433,6 +428,25 @@ def launcher_variants(cat: dict[str, dict], data_dir=None) -> dict[str, list[dic
             out.setdefault(fam, []).append({"name": name, "builds": builds, "source": source,
                                             "dir": f"/data/Strata-data/models/{folder.name}"})
     return out
+
+
+def _complete(path) -> bool:
+    return path.is_file() and not path.with_name(path.name + ".part").exists()
+
+
+def _build_of_own_gguf(folder, builds: list[str]) -> str | None:
+    """The build a folder's one model GGUF is, by the end of its name; None unless the folder
+    holds exactly one complete GGUF that is not a companion (dflash- drafter, mmproj- vision)."""
+    try:
+        ggufs = [p for p in folder.iterdir() if p.suffix.lower() == ".gguf"
+                 and not p.name.lower().startswith(("dflash-", "mmproj-")) and _complete(p)]
+    except OSError:
+        return None
+    if len(ggufs) != 1:
+        return None
+    name = ggufs[0].name.lower()
+    hits = [b for b in builds if name.endswith("-" + b.lower() + ".gguf")]
+    return max(hits, key=len) if hits else None
 
 
 def launcher_downloaded(cat: dict[str, dict], data_dir=None) -> dict[str, set[str]]:
