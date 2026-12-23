@@ -1,0 +1,113 @@
+{# What the window's traffic would have cost on hosted APIs, beside what it cost here.
+
+   Expects: compare (api_compare.compare()), range (key), range_label. The form posts back to
+   /router/compare and this partial replaces itself, so changing the headline model or the
+   electricity price never reloads the page.
+
+   One series, so one colour: the validated categorical slot 1 (the chart's blue), and the bars
+   are magnitude only - every row is also labelled with its number, so nothing rests on colour. #}
+{% set c = compare %}
+{% set h = c.headline %}
+<section id="api-compare" class="mt-7">
+<style>
+  #api-compare { --cmp-bar: #2a78d6; --cmp-track: rgb(100 116 139 / .14); }
+  .dark #api-compare { --cmp-bar: #3987e5; --cmp-track: rgb(148 163 184 / .14); }
+</style>
+<h2 class="text-sm font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">What this would have cost</h2>
+
+<div class="mt-2 rounded-md border border-slate-200 dark:border-slate-700 px-4 py-3">
+  {% if c.requests %}
+  <p class="text-base leading-relaxed">
+    {{ '{:,}'.format(c.requests) }} requests in the {{ range_label }} would have cost
+    <span class="text-xl font-semibold tabular-nums">{{ h.cost | usd }}</span> on {{ h.name }}.
+    {% if c.kwh > 0 %}
+    Here they used {{ '%.2f' | format(c.kwh) }} kWh, about
+    <span class="text-xl font-semibold tabular-nums">{{ c.local_cost | usd }}</span> of electricity{% if c.multiple and c.multiple >= 1.5 %},
+    <span class="font-semibold">{{ '{:,.0f}'.format(c.multiple) }}&times;</span> less{% endif %}.
+    {% else %}
+    No energy was measured for these requests, so there is no local cost to set beside it.
+    {% endif %}
+  </p>
+  {% if c.energy_n and c.energy_n < c.requests %}
+  <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">
+    Energy was measured for {{ '{:,}'.format(c.energy_n) }} of these requests; the rest predate the power panel, so the local figure is low by that share.
+  </p>
+  {% endif %}
+  {% else %}
+  <p class="text-sm text-slate-500 dark:text-slate-400">No requests in the {{ range_label }}.</p>
+  {% endif %}
+
+  <form hx-post="/router/compare" hx-target="#api-compare" hx-swap="outerHTML"
+        class="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-slate-500 dark:text-slate-400">
+    <input type="hidden" name="range" value="{{ range }}">
+    <label class="flex items-center gap-1.5">Compare against
+      <select name="headline" class="rounded-md border border-slate-300 dark:border-slate-600 bg-transparent px-1.5 py-1 text-xs text-slate-900 dark:text-slate-100 dark:bg-slate-800">
+        {% for m in c.models %}
+        <option value="{{ m.key }}" {% if m.key == c.headline_key %}selected{% endif %}>{{ m.name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label class="flex items-center gap-1.5">Electricity $
+      <input name="kwh_price" value="{{ '%g' | format(c.kwh_price) }}" inputmode="decimal" size="5"
+             class="w-16 rounded-md border border-slate-300 dark:border-slate-600 bg-transparent px-1.5 py-1 text-xs tabular-nums text-slate-900 dark:text-slate-100">
+      per kWh
+    </label>
+    <button class="rounded-md border border-slate-300 dark:border-slate-600 px-2 py-1 text-xs hover:bg-slate-50 dark:hover:bg-slate-700">save</button>
+  </form>
+</div>
+
+{% if c.requests %}
+<div class="mt-3 overflow-x-auto rounded-md border border-slate-200 dark:border-slate-700">
+  <table class="w-full text-sm">
+    <thead class="bg-slate-50 dark:bg-slate-800/60 text-[11px] uppercase tracking-wide text-slate-500 dark:text-slate-400">
+      <tr>
+        <th class="px-3 py-2 text-left font-medium">Model</th>
+        <th class="px-3 py-2 text-left font-medium">Class</th>
+        <th class="px-3 py-2 text-right font-medium" title="{{ '{:,}'.format(c.fresh) }} prompt tokens the engine had to process">Fresh input</th>
+        <th class="px-3 py-2 text-right font-medium" title="{{ '{:,}'.format(c.cached) }} prompt tokens served from cache">Cached input</th>
+        <th class="px-3 py-2 text-right font-medium" title="{{ '{:,}'.format(c.out) }} output tokens, thinking included">Output</th>
+        <th class="px-3 py-2 text-right font-medium">Total</th>
+        <th class="w-1/4 px-3 py-2"><span class="sr-only">Relative cost</span></th>
+      </tr>
+    </thead>
+    <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
+      {% for r in c.rows %}
+      <tr class="{% if r.key == c.headline_key %}bg-slate-50 dark:bg-slate-800/40 font-medium{% endif %}">
+        <td class="px-3 py-2"><a href="{{ r.url }}" target="_blank" rel="noopener" class="hover:underline">{{ r.name }}</a>
+          <span class="text-xs text-slate-400">{{ r.provider }}</span></td>
+        <td class="px-3 py-2 text-xs text-slate-500 dark:text-slate-400">{{ r.class_label }}</td>
+        <td class="px-3 py-2 text-right tabular-nums">{{ r.fresh | usd }}</td>
+        <td class="px-3 py-2 text-right tabular-nums">{{ r.cached | usd }}</td>
+        <td class="px-3 py-2 text-right tabular-nums">{{ r.out | usd }}</td>
+        <td class="px-3 py-2 text-right font-semibold tabular-nums">{{ r.cost | usd }}</td>
+        <td class="px-3 py-2">
+          <div class="h-2 w-full rounded-sm" style="background: var(--cmp-track)" title="{{ r.name }}: {{ r.cost | usd }}">
+            <div class="h-2 rounded-sm" style="width: {{ [r.bar, 0.5] | max }}%; background: var(--cmp-bar)"></div>
+          </div>
+        </td>
+      </tr>
+      {% endfor %}
+      <tr>
+        <td class="px-3 py-2">Here, electricity</td>
+        <td class="px-3 py-2 text-xs text-slate-500 dark:text-slate-400">at ${{ '%g' | format(c.kwh_price) }}/kWh</td>
+        <td colspan="3" class="px-3 py-2 text-right text-xs text-slate-500 dark:text-slate-400 tabular-nums">{{ '%.2f' | format(c.kwh) }} kWh</td>
+        <td class="px-3 py-2 text-right font-semibold tabular-nums">{{ c.local_cost | usd }}</td>
+        <td class="px-3 py-2">
+          <div class="h-2 w-full rounded-sm" style="background: var(--cmp-track)" title="Here: {{ c.local_cost | usd }}">
+            {% if c.local_cost > 0 %}<div class="h-2 rounded-sm" style="width: {{ [c.local_bar, 0.5] | max }}%; background: var(--cmp-bar)"></div>{% endif %}
+          </div>
+        </td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+<p class="mt-2 text-xs text-slate-500 dark:text-slate-400">
+  API list prices checked {{ c.checked }}, standard tier, from each provider's pricing page (model names link to it).
+  Reused prompt tokens are priced as cache hits and Anthropic's cache-write premium is added to fresh input.
+  The API figures lean low: hosted caches expire after minutes where these engines' do not, hosted
+  tokenizers count the same text as more tokens, and
+  {% if c.unsized_input %}{{ '{:,}'.format(c.unsized_input) }} input tokens old enough to be folded into rollups are priced at short-context rates.{% else %}long-context surcharges apply only where a request's own size is known.{% endif %}
+  DeepSeek is priced off-peak except during its weekday peak hours (UTC). Hardware cost is not included.
+</p>
+{% endif %}
+</section>

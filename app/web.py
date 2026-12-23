@@ -74,6 +74,25 @@ def _fmt_wh(wh) -> str:
 templates.env.filters["wh"] = _fmt_wh
 
 
+def _fmt_usd(v) -> str:
+    """Dollars at a precision that reads: cents under $100, whole dollars above, never "$0.00"
+    for something that cost a little."""
+    try:
+        v = float(v or 0)
+    except (TypeError, ValueError):
+        return "—"
+    if v == 0:
+        return "$0"
+    if v < 0.01:
+        return "<$0.01"
+    if v < 100:
+        return f"${v:,.2f}"
+    return f"${v:,.0f}"
+
+
+templates.env.filters["usd"] = _fmt_usd
+
+
 def _blocked_chip(reason: str, label: str = "Blocked: llama.cpp can&rsquo;t load this") -> HTMLResponse:
     """What a refused action button turns into. The reason rides in the tooltip.
 
