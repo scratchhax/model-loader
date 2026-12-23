@@ -8,7 +8,7 @@ import time
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse
 
-from .. import db, engine_controls, engine_registry, router_api
+from .. import api_compare, db, engine_controls, engine_registry, router_api
 from ..config import settings
 from ..web import templates, _form_note, _toast
 from . import strata as strata_router
@@ -34,6 +34,10 @@ def _router_since(rng: str) -> float:
         if key == rng:
             return (time.time() - secs) if secs else 0.0
     return time.time() - 86400.0
+
+
+def _range_label(rng: str) -> str:
+    return next((label for key, label, _s in ROUTER_RANGES if key == rng), "last 24 hours")
 
 
 def _router_rows(since: float = 0.0, limit: int = 100) -> list[dict]:
@@ -175,6 +179,7 @@ async def router_page(request: Request, range: str = "7d") -> HTMLResponse:
 
 
 def _router_page_context(bs: list[dict], range: str, since: float) -> dict:
+    totals = router_api.totals(since)
     return {
         **engine_controls.rows_context(bs),
         "backends": bs,
@@ -184,7 +189,9 @@ def _router_page_context(bs: list[dict], range: str, since: float) -> dict:
         "port": settings.router_port,
         "ranges": ROUTER_RANGES,
         "range": range,
-        "totals": router_api.totals(since),
+        "totals": totals,
+        "compare": api_compare.compare(since, totals),
+        "range_label": _range_label(range),
         "charts": _router_charts(router_api.series(since)),
         "retention": router_api.retention_state(),
     }
@@ -262,3 +269,29 @@ def router_set_autoswitch(request: Request, engine: str = Form(...), on: str = F
     return templates.TemplateResponse("_autoswitch_toggle.html", {
         "request": request, "e": engine, "on": router_api.autoswitch_enabled(engine),
         "dwell": int(router_api.dwell_s())})
+
+
+@router.post("/router/compare", response_class=HTMLResponse)
+def router_compare(request: Request, range: str = Form("7d"), headline: str = Form(""),
+                   kwh_price: str = Form("")) -> HTMLResponse:
+    """Save the comparison's headline model and electricity price; re-render the panel.
+
+    Both are this instance's own settings and drive nothing on the host, so the route sits under
+    /router/ with the rest (exempt from the read-only guard).
+    """
+    if headline and any(m["key"] == headline for m in api_compare.MODELS):
+        db.set_setting("router.compare_headline", headline)
+    if kwh_price.strip():
+        try:
+            v = float(kwh_price.strip().lstrip("$"))
+            if 0 <= v < 10:
+                db.set_setting("router.kwh_price", f"{v:g}")
+        except ValueError:
+            pass
+    if range not in {k for k, _l, _s in ROUTER_RANGES}:
+        range = "7d"
+    since = _router_since(range)
+    totals = router_api.totals(since)
+    return templates.TemplateResponse("_api_compare.html", {
+        "request": request, "range": range, "range_label": _range_label(range),
+        "compare": api_compare.compare(since, totals)})
