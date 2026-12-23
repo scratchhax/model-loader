@@ -21,16 +21,18 @@
     {{ '{:,}'.format(c.requests) }} requests in the {{ range_label }} would have cost
     <span class="text-xl font-semibold tabular-nums">{{ h.cost | usd }}</span> on {{ h.name }}.
     {% if c.kwh > 0 %}
-    Here they used {{ '%.2f' | format(c.kwh) }} kWh, about
+    Running wheatley over those {{ c.span_days | round | int }} days used {{ '{:,.0f}'.format(c.kwh) }} kWh, idle hours included, about
     <span class="text-xl font-semibold tabular-nums">{{ c.local_cost | usd }}</span> of electricity{% if c.multiple and c.multiple >= 1.5 %},
     <span class="font-semibold">{{ '{:,.0f}'.format(c.multiple) }}&times;</span> less{% endif %}.
     {% else %}
-    No energy was measured for these requests, so there is no local cost to set beside it.
+    The power meter has no readings for this window, so there is no local cost to set beside it.
     {% endif %}
   </p>
-  {% if c.energy_n and c.energy_n < c.requests %}
+  {% if c.kwh > 0 %}
   <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">
-    Energy was measured for {{ '{:,}'.format(c.energy_n) }} of these requests; the rest predate the power panel, so the local figure is low by that share.
+    That is the whole box's draw from the wall, around the clock.
+    {% if c.req_kwh > 0 %}The requests themselves account for {{ '%.1f' | format(c.req_kwh) }} kWh ({{ c.req_cost | usd }}) of it; the rest is the box idling between them.{% endif %}
+    {% if c.box_coverage < 0.98 %}The meter saw {{ '%.0f' | format(c.box_coverage * 100) }}% of this time; the rest is filled at its measured average draw.{% endif %}
   </p>
   {% endif %}
   {% else %}
@@ -52,9 +54,46 @@
              class="w-16 rounded-md border border-slate-300 dark:border-slate-600 bg-transparent px-1.5 py-1 text-xs tabular-nums text-slate-900 dark:text-slate-100">
       per kWh
     </label>
+    <label class="flex items-center gap-1.5">Rig cost $
+      <input name="rig_cost" value="{{ '%.0f' | format(c.breakeven.rig_cost) if c.breakeven.rig_cost else '' }}" placeholder="what you paid" inputmode="decimal" size="8"
+             class="w-24 rounded-md border border-slate-300 dark:border-slate-600 bg-transparent px-1.5 py-1 text-xs tabular-nums text-slate-900 dark:text-slate-100">
+    </label>
     <button class="rounded-md border border-slate-300 dark:border-slate-600 px-2 py-1 text-xs hover:bg-slate-50 dark:hover:bg-slate-700">save</button>
   </form>
 </div>
+
+{% set b = c.breakeven %}
+{% if b.ready %}
+<div class="mt-3 rounded-md border border-slate-200 dark:border-slate-700 px-4 py-3">
+  <div class="text-[11px] uppercase tracking-wide text-slate-500 dark:text-slate-400">Break-even, against {{ b.model }}</div>
+  {% if b.rig_cost %}
+  <div class="mt-2 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+    <p class="text-base">
+      {% if b.paid_off %}
+      Paid off. The rig has saved <span class="text-xl font-semibold tabular-nums">{{ b.beyond | usd }}</span> beyond its {{ b.rig_cost | usd }} cost.
+      {% else %}
+      <span class="text-xl font-semibold tabular-nums">{{ b.net_all | usd if b.net_all > 0 else '$0' }}</span> of {{ b.rig_cost | usd }} earned back
+      <span class="text-slate-500 dark:text-slate-400">({{ '%.1f' | format(b.progress) }}%)</span>.
+      {% if b.date %}At the last {{ b.pace_days | round | int }} days' pace you break even around <span class="font-semibold">{{ b.date }}</span>{% if b.days_left < 60 %}, in {{ b.days_left | round | int }} days{% else %}, in about {{ (b.days_left / 30.44) | round(1) }} months{% endif %}.
+      {% else %}At the current pace it does not pay back: electricity costs more than the traffic would.{% endif %}
+      {% endif %}
+    </p>
+  </div>
+  <div class="mt-2 h-2.5 w-full rounded-sm" style="background: var(--cmp-track)" title="{{ '%.1f' | format(b.progress) }}% of the rig cost">
+    <div class="h-2.5 rounded-sm" style="width: {{ [b.progress, 0.5] | max }}%; background: var(--cmp-bar)"></div>
+  </div>
+  {% else %}
+  <p class="mt-1 text-sm text-slate-500 dark:text-slate-400">Enter what the rig cost above to see how close it is to paying for itself.</p>
+  {% endif %}
+  <p class="mt-2 text-xs text-slate-500 dark:text-slate-400">
+    Since {{ b.since | ts }} ({{ b.days | round | int }} days): the traffic would have cost {{ b.api_all | usd }} on {{ b.model }};
+    wheatley's electricity, idle hours included, cost {{ b.elec_all | usd }} ({{ '%.0f' | format(b.kwh_all) }} kWh).
+    Pace: about {{ b.api_month | usd }} of API use a month against {{ b.elec_month | usd }} of electricity, so {{ b.per_month | usd if b.per_month > 0 else '$0' }} a month saved.
+    {% if b.coverage < 0.98 %}The power meter saw {{ '%.0f' | format(b.coverage * 100) }}% of that time; the rest is filled at its measured average draw.{% endif %}
+    Counts wheatley's routed traffic and wheatley's power only, from when the router started recording.
+  </p>
+</div>
+{% endif %}
 
 {% if c.requests %}
 <div class="mt-3 overflow-x-auto rounded-md border border-slate-200 dark:border-slate-700">
@@ -88,7 +127,7 @@
       </tr>
       {% endfor %}
       <tr>
-        <td class="px-3 py-2">Here, electricity</td>
+        <td class="px-3 py-2">Here, electricity <span class="text-xs text-slate-400">whole box, idle included</span></td>
         <td class="px-3 py-2 text-xs text-slate-500 dark:text-slate-400">at ${{ '%g' | format(c.kwh_price) }}/kWh</td>
         <td colspan="3" class="px-3 py-2 text-right text-xs text-slate-500 dark:text-slate-400 tabular-nums">{{ '%.2f' | format(c.kwh) }} kWh</td>
         <td class="px-3 py-2 text-right font-semibold tabular-nums">{{ c.local_cost | usd }}</td>

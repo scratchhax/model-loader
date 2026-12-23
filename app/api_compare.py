@@ -28,7 +28,8 @@ How the tokens are priced, and why:
 
 from __future__ import annotations
 
-from datetime import date
+import time
+from datetime import date, datetime, timedelta
 
 from . import db
 
@@ -182,7 +183,15 @@ def compare(since: float, totals: dict, day: date | None = None) -> dict:
     for r in rows:
         r["bar"] = round(100.0 * r["cost"] / top, 1)
     rate = kwh_price()
-    kwh = (totals.get("energy_wh") or 0.0) / 1000.0
+    # The local cost is the WHOLE box's electricity over the window, idle hours included - the
+    # meter on the wall, not just what was drawn while requests ran. The per-request share
+    # (totals' energy_wh) is kept as a secondary figure: on its own it made a 90-day window look
+    # like a dollar of electricity when the box had drawn well over 100 kWh.
+    now = time.time()
+    first = _first_ts()
+    span_from = max(since or 0.0, first or now)
+    kwh, coverage = _box_kwh(span_from, now) if first else (0.0, 0.0)
+    req_kwh = (totals.get("energy_wh") or 0.0) / 1000.0
     local = kwh * rate
     head = next(r for r in rows if r["key"] == headline_key())
     local_bar = round(100.0 * local / top, 1) if local > 0 else 0.0
@@ -191,9 +200,92 @@ def compare(since: float, totals: dict, day: date | None = None) -> dict:
     return {
         "rows": rows, "headline": head, "headline_key": head["key"],
         "local_cost": local, "local_bar": local_bar, "kwh": kwh, "kwh_price": rate,
+        "box_coverage": coverage, "req_kwh": req_kwh, "req_cost": req_kwh * rate,
+        "span_days": max(0.0, (now - span_from) / 86400.0),
         "energy_n": totals.get("energy_n") or 0, "requests": requests,
         "fresh": sum(g["fresh"] for g in groups), "cached": sum(g["cached"] for g in groups),
         "out": sum(g["out"] for g in groups), "unsized_input": unsized,
         "checked": PRICES_CHECKED, "models": MODELS,
         "multiple": (head["cost"] / local) if local > 0 else None,
+        "breakeven": breakeven(head["key"], rate, day=day),
     }
+
+
+# ---------------------------------------------------------------------- break-even
+#
+# "Is the rig paying for itself?" needs the WHOLE box's electricity, idle included: the box runs
+# around the clock for this, so the hours nobody is chatting are part of what it costs. The
+# per-request energy in the table above is only the share drawn while requests ran. The whole-box
+# meter (energy.energy_hour) can start later than the router's history, or miss hours across
+# restarts; those hours are filled at the measured average draw rather than counted as free.
+
+PACE_DAYS = 30.0
+
+
+def rig_cost() -> float:
+    try:
+        v = float(db.get_setting("router.rig_cost", "0") or 0)
+        return v if 0 <= v < 1e7 else 0.0
+    except ValueError:
+        return 0.0
+
+
+def _first_ts() -> float | None:
+    with db._conn() as c:
+        a = c.execute("SELECT MIN(ts) FROM router_request").fetchone()[0]
+        b = c.execute("SELECT MIN(bucket) FROM router_rollup").fetchone()[0]
+    vals = [v for v in (a, b) if v]
+    return min(vals) if vals else None
+
+
+def _box_kwh(since: float, now: float) -> tuple[float, float]:
+    """(kWh the whole box drew from `since` to now, share of that span the meter saw).
+
+    Unmetered time is filled at the metered average; with no metering at all it is 0 kWh, and
+    the coverage of 0 tells the page to say so.
+    """
+    from . import energy
+    wh, metered = energy.box_energy(since)
+    span = max(1.0, now - since)
+    if metered <= 0:
+        return 0.0, 0.0
+    return (wh / metered) * span / 1000.0, min(1.0, metered / span)
+
+
+def breakeven(model_key: str, rate: float, now: float | None = None,
+              day: date | None = None) -> dict:
+    now = now or time.time()
+    model = _by_key(model_key) or _by_key(DEFAULT_HEADLINE)
+    cost = rig_cost()
+    first = _first_ts()
+    out = {"rig_cost": cost, "model": model["name"], "since": first, "ready": False}
+    if not first:
+        return out
+    days = max(1.0, (now - first) / 86400.0)
+    api_all = price_model(model, usage_groups(first), day)["cost"]
+    kwh_all, cov_all = _box_kwh(first, now)
+    pace_from = max(first, now - PACE_DAYS * 86400.0)
+    pace_days = max(1.0, (now - pace_from) / 86400.0)
+    api_pace = price_model(model, usage_groups(pace_from), day)["cost"]
+    kwh_pace, _cov = _box_kwh(pace_from, now)
+    net_all = api_all - kwh_all * rate
+    per_day = (api_pace - kwh_pace * rate) / pace_days
+    out.update({
+        "ready": True, "days": days, "pace_days": pace_days,
+        "api_all": api_all, "kwh_all": kwh_all, "elec_all": kwh_all * rate, "coverage": cov_all,
+        "net_all": net_all, "per_day": per_day, "per_month": per_day * 30.44,
+        "elec_month": kwh_pace * rate / pace_days * 30.44,
+        "api_month": api_pace / pace_days * 30.44,
+    })
+    if cost > 0:
+        remaining = cost - net_all
+        out["progress"] = max(0.0, min(100.0, 100.0 * net_all / cost))
+        out["remaining"] = remaining
+        if remaining <= 0:
+            out["paid_off"] = True
+            out["beyond"] = -remaining
+        elif per_day > 0:
+            left = remaining / per_day
+            out["days_left"] = left
+            out["date"] = (datetime.fromtimestamp(now) + timedelta(days=left)).strftime("%B %Y")
+    return out
