@@ -695,6 +695,9 @@ class Recommendation:
     active_spec_profile: str = ""                               # previewed profile ("custom" if hand-tuned)
     current_spec_profile: str = ""                              # what the SAVED section has
     spec_head_rel: str = ""                                     # matched draft head, "" if none
+    # The model carries its own MTP layer(s) (`<arch>.nextn_predict_layers` >= 1): llama.cpp
+    # drafts against the target file, so the draft-mtp profiles work with no head at all.
+    spec_internal_mtp: bool = False
     # Vision is a switch rather than a side effect of a projector sitting in the folder.
     has_projector: bool = False     # a projector exists for this model, attached or not
     vision: bool = False            # whether THIS recommendation attaches it
@@ -2572,6 +2575,7 @@ def analyze(*,
         active_spec_profile=_spec_key if section_name else "",
         current_spec_profile=_saved_spec,
         spec_head_rel=_resolved_head,
+        spec_internal_mtp=_internal_mtp,
     )
 
 

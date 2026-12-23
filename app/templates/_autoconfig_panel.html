@@ -566,16 +566,26 @@
       <span class="text-slate-400 normal-case tracking-normal">— guess ahead, verify in one pass</span>
     </div>
 
-    {% if not rec.spec_head_rel %}
+    {# A model can draft two ways: a separate head beside the weights, or its own built-in MTP
+       layer (nextn_predict_layers), which llama.cpp drafts against with nothing extra loaded.
+       Either one makes the draft-mtp profiles runnable; only with neither are they blocked. #}
+    {% set _can_draft = rec.spec_head_rel or rec.spec_internal_mtp %}
+    {% if not rec.spec_head_rel and rec.spec_internal_mtp %}
     <p class="mb-2 text-[11px] text-slate-500 dark:text-slate-400">
-      No draft head shipped with this model, so the draft-based profiles are unavailable.
+      No separate draft head, but this model has a <span class="font-semibold">built-in MTP layer</span>,
+      so the draft-based profiles draft against the model itself.
+    </p>
+    {% elif not _can_draft %}
+    <p class="mb-2 text-[11px] text-slate-500 dark:text-slate-400">
+      No draft head shipped with this model and it has no built-in MTP layer, so the draft-based
+      profiles are unavailable.
       <span class="font-semibold">N-gram only</span> still works — it needs no second model.
     </p>
     {% endif %}
 
     <div class="grid gap-2 [grid-template-columns:repeat(auto-fit,minmax(11rem,1fr))]">
       {% for sp in rec.spec_profiles %}
-      {% set _blocked = sp.needs_head and not rec.spec_head_rel %}
+      {% set _blocked = sp.needs_head and not _can_draft %}
       <button type="button"
               {% if not _blocked %}
               hx-get="/config/section/{{ section_name }}/autoconfig?preset={{ rec.active_preset or 'balanced' }}&sessions={{ rec.n_sessions }}&spec={{ sp.key }}&vision={{ vision_q | default("") }}"
@@ -586,7 +596,7 @@
                      {% if _blocked %}bg-slate-50 dark:bg-slate-900/40 border-slate-200 dark:border-slate-800 opacity-50 cursor-not-allowed
                      {% elif sp.key == rec.active_spec_profile %}bg-sky-100 dark:bg-sky-950/60 border-sky-400 dark:border-sky-700 ring-1 ring-sky-500
                      {% else %}bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-sky-400{% endif %}"
-              title="{% if _blocked %}Needs a draft head beside the model{% else %}{{ sp.blurb }}{% endif %}">
+              title="{% if _blocked %}Needs a draft head beside the model or a built-in MTP layer{% else %}{{ sp.blurb }}{% endif %}">
         <div class="flex items-center gap-1.5 text-sm font-medium">
           {{ icon(sp.icon, 14) }} {{ sp.label }}
           {% if sp.key == rec.current_spec_profile %}
