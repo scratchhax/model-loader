@@ -196,8 +196,8 @@
         </td>
       </tr>
     {% endfor %}
-    {# The user's own builds (an uncensored Nano), each staged in Strata-data/models/<family>-<name>/
-       under the official file name; the button points GGUF_DIR at that folder. #}
+    {# The user's own builds (an abliterated Glimmer), each staged in Strata-data/models/<family>-<name>/;
+       the button points GGUF_DIR at that folder. #}
     {% for v in variants %}{% for b in v.builds %}
       {% set is_next = selection.FAMILY == fam and (selection.MODEL or '')|lower == b|lower and selection.GGUF_DIR == v.dir %}
       <tr class="{% if is_next %}bg-slate-50 dark:bg-slate-800/50{% endif %}">
