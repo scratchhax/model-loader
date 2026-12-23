@@ -107,7 +107,7 @@
   Selection is written to the file Strata reads on start, the same way the GPU pin is — it applies on
   the next restart, not immediately.
   {% if selection.FAMILY %}Next start: {% if next_label %}<span class="font-mono">{{ next_label }}</span>
-    (in the <span class="font-mono">{{ selection.FAMILY }} / {{ selection.MODEL }}</span> slot){% else %}<span class="font-mono">{{ selection.FAMILY }} / {{ selection.MODEL }}</span>{% endif %}.{% endif %}
+    (in the <span class="font-mono">{{ selection.FAMILY }} / {{ selection.MODEL }}</span> slot){% else %}<span class="font-mono">{{ selection.FAMILY }} / {{ selection.MODEL }}</span>{% endif %}{% if (selection.GGUF_DIR or '').startswith('/data/Strata-data/models/') %} from <span class="font-mono">models/{{ selection.GGUF_DIR.rsplit('/', 1)[-1] }}</span>{% endif %}.{% endif %}
 </p>
 {% else %}
 <p class="mt-2 text-sm text-slate-500 dark:text-slate-400">Nothing prepared yet.</p>
@@ -168,12 +168,14 @@
    Flash-Next engine flags away from it. #}
 {% for fam, L in launcher.items() %}
 {% set have = launcher_have.get(fam, []) %}
+{% set variants = launcher_variants.get(fam, []) %}
+{% set vdirs = variants | map(attribute='dir') | list %}
 <h3 class="mt-5 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">{{ L.title }} <span class="normal-case font-normal">· Strata's own builds</span></h3>
 <div class="mt-2 overflow-x-auto rounded-md border border-slate-200 dark:border-slate-700">
   <table class="w-full text-sm">
     <tbody class="divide-y divide-slate-200 dark:divide-slate-700">
     {% for b in L.builds %}
-      {% set is_next = selection.FAMILY == fam and (selection.MODEL or '')|lower == b|lower %}
+      {% set is_next = selection.FAMILY == fam and (selection.MODEL or '')|lower == b|lower and (selection.GGUF_DIR or '') not in vdirs %}
       <tr class="{% if is_next %}bg-slate-50 dark:bg-slate-800/50{% endif %}">
         <td class="px-3 py-2">
           <span class="font-mono text-xs">{{ b }}</span>
@@ -194,6 +196,32 @@
         </td>
       </tr>
     {% endfor %}
+    {# The user's own builds (an uncensored Nano), each staged in Strata-data/models/<family>-<name>/
+       under the official file name; the button points GGUF_DIR at that folder. #}
+    {% for v in variants %}{% for b in v.builds %}
+      {% set is_next = selection.FAMILY == fam and (selection.MODEL or '')|lower == b|lower and selection.GGUF_DIR == v.dir %}
+      <tr class="{% if is_next %}bg-slate-50 dark:bg-slate-800/50{% endif %}">
+        <td class="px-3 py-2">
+          <span class="font-mono text-xs">{{ b }}</span>
+          <span class="ml-1 rounded bg-slate-100 dark:bg-slate-700 px-1 text-[10px] uppercase">{{ v.name }}</span>
+          {% if is_next %}<span class="ml-1 text-xs text-slate-500 dark:text-slate-400">next start</span>{% endif %}
+          {% if v.source %}<div class="text-[11px] text-slate-500 dark:text-slate-400">{{ v.source }}</div>{% endif %}
+        </td>
+        <td class="px-3 py-2 text-slate-500 dark:text-slate-400">
+          <span class="text-emerald-600 dark:text-emerald-400">downloaded</span>
+          <span class="font-mono text-[11px]">· models/{{ v.dir.rsplit('/', 1)[-1] }}</span>
+        </td>
+        <td class="px-3 py-2 text-right">
+          <form hx-post="/strata/select" hx-target="find .form-note" hx-swap="innerHTML" class="inline">
+            <input type="hidden" name="family" value="{{ fam }}">
+            <input type="hidden" name="model" value="{{ b }}">
+            <input type="hidden" name="gguf_dir" value="{{ v.dir }}">
+            <button class="rounded-md border border-slate-300 dark:border-slate-600 px-2 py-1 text-xs hover:bg-slate-50 dark:hover:bg-slate-700">Use next start</button>
+            <span class="form-note"></span>
+          </form>
+        </td>
+      </tr>
+    {% endfor %}{% endfor %}
     </tbody>
   </table>
 </div>

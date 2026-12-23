@@ -277,18 +277,27 @@ def catalog(container: str = "strata", force: bool = False) -> list[Tier]:
 # inherited --conversation-cache-mib, 2026-11-27), so the wrapper sources
 # ./strata/model-env/<family>-<model>.env after strata.env, and "Use next start" writes one from
 # MODEL_ENV_DEFAULTS when the model has none. An existing file is the user's and is never rewritten.
-LAUNCHER_FAMILIES = ("qwen4-35b-a3b", "inkling-2-mini", "ling-3.2-air", "hy4-flash")
+LAUNCHER_FAMILIES = ("qwen4-35b-a3b", "inkling-2-mini", "ling-3.2-air", "hy4-flash", "nemochonk")
+
+# Families whose launcher matches --model in exact case only. A tag comes back lower case, so
+# launcher_pair restores the build's own spelling from this list (NemoChonk's are "Ultra" /
+# "Compact"; "ULTRA" is not one of its builds).
+_LAUNCHER_BUILD_CASE: dict[str, tuple[str, ...]] = {"nemochonk": ("Ultra", "Compact")}
 
 MODEL_ENV_DEFAULTS: dict[str, dict[str, str]] = {
     # 256K is what Qwen4 was trained on; above it Strata's setup adds experimental rope scaling.
     "qwen4-35b-a3b": {"CONTEXT": "256k", "PARALLEL": "1", "STRATA_SET": ""},
     # Measured 2026-11-27: one slot at 128K loads; four at 256K did not fit.
     "inkling-2-mini": {"CONTEXT": "128k", "PARALLEL": "1", "STRATA_SET": "", "PRESET": "inkling"},
+    # Mistral 5 Nano, measured 2026-12-23 on 0.2.40: Ultra at 256K, one slot, sits on card 0
+    # (31.8 GB) and reads a 200K prompt fine. Its 1M context is untested here.
+    "nemochonk": {"CONTEXT": "256k", "PARALLEL": "1", "STRATA_SET": ""},
 }
 _MODEL_ENV_GENERIC = {"PARALLEL": "1", "STRATA_SET": ""}
 
 LAUNCHER_TITLES = {"qwen4-35b-a3b": "Qwen4-35B-A3B", "inkling-2-mini": "Inkling 2 Mini",
-                   "ling-3.2-air": "Ling-3.2-Air", "hy4-flash": "Hy4-Flash"}
+                   "ling-3.2-air": "Ling-3.2-Air", "hy4-flash": "Hy4-Flash",
+                   "nemochonk": "Mistral 5 Nano"}
 
 
 def launcher_pair(tag: str) -> tuple[str, str] | None:
@@ -299,7 +308,9 @@ def launcher_pair(tag: str) -> tuple[str, str] | None:
     t = (tag or "").strip().lower()
     for fam in LAUNCHER_FAMILIES:
         if t.startswith(fam + "-") and len(t) > len(fam) + 1:
-            return fam, t[len(fam) + 1:].upper()
+            model = t[len(fam) + 1:]
+            exact = next((b for b in _LAUNCHER_BUILD_CASE.get(fam, ()) if b.lower() == model), None)
+            return fam, exact or model.upper()
     return None
 
 
@@ -352,6 +363,17 @@ try:
     out["qwen4-35b-a3b"] = {"builds": builds, "default": default, "files": files}
 except Exception as e:
     out["_error"] = str(e)[:200]
+try:
+    from strata_control import nemochonk_family as n
+    try:
+        builds = list(n.offered_builds())
+    except Exception:
+        builds = list(n.BUILDS)
+    names = getattr(n, "ALL_MODEL_FILES", None) or n.MODEL_FILES
+    out["nemochonk"] = {"builds": builds, "default": getattr(n, "DEFAULT_BUILD", ""),
+                        "files": {b: [names[b]] for b in builds if names.get(b)}}
+except Exception as e:
+    out["_error_nemochonk"] = str(e)[:200]
 print(json.dumps(out))
 """
 _launcher_cache: tuple[float, dict] | None = None
@@ -375,6 +397,41 @@ def launcher_catalog(container: str = "strata", force: bool = False) -> dict[str
             continue
         out[fam] = {"title": LAUNCHER_TITLES.get(fam, fam), "builds": list(d.get("builds") or []),
                     "default": d.get("default") or "", "files": dict(d.get("files") or {})}
+    return out
+
+
+def launcher_variants(cat: dict[str, dict], data_dir=None) -> dict[str, list[dict]]:
+    """{family: [{"name", "dir", "builds", "source"}]}: the user's own builds of a launcher family,
+    staged beside Strata's folder as Strata-data/models/<family>-<name>/ under the build's
+    official file name (Strata's setup refuses any other name for NemoChonk), with the build's
+    companions next to it. "dir" is that folder as the container sees it, for GGUF_DIR; "source"
+    is the first line of an optional SOURCE file there, naming where the build came from.
+    A build counts only when its file is complete (no .part left beside it)."""
+    from pathlib import Path
+    from . import strata as strata_engine
+    root = (Path(data_dir) if data_dir else strata_engine.live_data_dir()) / "Strata-data" / "models"
+    out: dict[str, list[dict]] = {}
+    try:
+        dirs = sorted(p for p in root.iterdir() if p.is_dir())
+    except OSError:
+        return out
+    for fam, d in cat.items():
+        for folder in dirs:
+            name = folder.name[len(fam) + 1:]
+            if not folder.name.startswith(fam + "-") or not _NAME_RE.match(name):
+                continue
+            builds = [b for b, names in (d.get("files") or {}).items()
+                      if names and all((folder / n).is_file() and not (folder / (n + ".part")).exists()
+                                       for n in names)]
+            if not builds:
+                continue
+            source = ""
+            try:
+                source = (folder / "SOURCE").read_text(encoding="utf-8").splitlines()[0].strip()[:120]
+            except (OSError, IndexError, UnicodeDecodeError):
+                pass
+            out.setdefault(fam, []).append({"name": name, "builds": builds, "source": source,
+                                            "dir": f"/data/Strata-data/models/{folder.name}"})
     return out
 
 

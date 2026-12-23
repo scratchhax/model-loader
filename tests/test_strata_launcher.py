@@ -72,3 +72,68 @@ def test_apply_selection_writes_model_env(tmp_path, monkeypatch):
     assert "FAMILY=qwen4-35b-a3b" in text and "MODEL=UD-Q4_K_XL" in text and "GGUF_DIR=\n" in text
     assert (tmp_path / "model-env" / "qwen4-35b-a3b-ud-q4_k_xl.env").exists()
     assert "model-env/qwen4-35b-a3b-ud-q4_k_xl.env" in msg
+
+
+# ---------------------------------------------------------------- Mistral 5 Nano (NemoChonk)
+
+def test_launcher_pair_keeps_nemochonk_build_case():
+    # NemoChonk's launcher matches --model exactly: "Ultra", not "ULTRA".
+    assert sm.launcher_pair("nemochonk-ultra") == ("nemochonk", "Ultra")
+    assert sm.launcher_pair("nemochonk-compact") == ("nemochonk", "Compact")
+    assert sm.launcher_pair("nemochonk-gsq-3.0") == ("nemochonk", "GSQ-3.0")
+
+
+def test_ensure_model_env_nemochonk_defaults(tmp_path):
+    path, written = sm.ensure_model_env(tmp_path, "nemochonk", "Ultra")
+    assert written and path.endswith("model-env/nemochonk-ultra.env")
+    body = (tmp_path / "model-env" / "nemochonk-ultra.env").read_text()
+    assert "Mistral 5 Nano Ultra" in body
+    assert "CONTEXT=256k" in body and "PARALLEL=1" in body and "STRATA_SET=\n" in body
+
+
+def _nano_cat():
+    return {"nemochonk": {"files": {"Ultra": ["NemoChonk-Nano-95B-A7B-Ultra.strata"],
+                                    "Compact": ["NemoChonk-Nano-95B-A7B-Compact.strata"]}}}
+
+
+def test_launcher_variants_finds_staged_builds(tmp_path):
+    models = tmp_path / "Strata-data" / "models"
+    stock = models / "nemochonk"
+    heretic = models / "nemochonk-heretic"
+    partial = models / "nemochonk-half"
+    for d in (stock, heretic, partial):
+        d.mkdir(parents=True)
+    (stock / "NemoChonk-Nano-95B-A7B-Ultra.strata").write_bytes(b"x")
+    (heretic / "NemoChonk-Nano-95B-A7B-Ultra.strata").write_bytes(b"x")
+    (heretic / "SOURCE").write_text("CreeJee/Concise-NemoChonk-Nano-95B-A7B-Heretic-Uncensored-Strata\nmore\n")
+    (partial / "NemoChonk-Nano-95B-A7B-Ultra.strata").write_bytes(b"x")
+    (partial / "NemoChonk-Nano-95B-A7B-Ultra.strata.part").write_bytes(b"x")
+    (models / "nemochonk-empty").mkdir()
+    (models / "qwen4-35b-a3b").mkdir()
+    got = sm.launcher_variants(_nano_cat(), tmp_path)
+    # The stock folder is the family's own; only <family>-<name> folders with a finished build count.
+    assert got == {"nemochonk": [{
+        "name": "heretic", "builds": ["Ultra"],
+        "source": "CreeJee/Concise-NemoChonk-Nano-95B-A7B-Heretic-Uncensored-Strata",
+        "dir": "/data/Strata-data/models/nemochonk-heretic"}]}
+    # The stock build still reads as downloaded from its own folder.
+    assert sm.launcher_downloaded(_nano_cat(), tmp_path) == {"nemochonk": {"Ultra"}}
+
+
+def test_launcher_variants_without_models_folder(tmp_path):
+    assert sm.launcher_variants(_nano_cat(), tmp_path) == {}
+
+
+def test_apply_selection_points_at_variant_folder(tmp_path, monkeypatch):
+    env = tmp_path / "strata.env"
+    env.write_text("GPUS=0,1\nFAMILY=unsloth\nMODEL=UD-Q4_K_XL\nGGUF_DIR=\n")
+    monkeypatch.setattr(strata_router, "STRATA_ENV_FILE", str(env))
+    ok, msg = strata_router.apply_selection("nemochonk", "Ultra", "/data/Strata-data/models/nemochonk-heretic")
+    assert ok, msg
+    text = env.read_text()
+    assert "FAMILY=nemochonk" in text and "MODEL=Ultra" in text
+    assert "GGUF_DIR=/data/Strata-data/models/nemochonk-heretic" in text
+    assert (tmp_path / "model-env" / "nemochonk-ultra.env").exists()
+    # Back to the stock build clears the folder.
+    ok, _ = strata_router.apply_selection("nemochonk", "Ultra", "")
+    assert ok and "GGUF_DIR=\n" in env.read_text()
