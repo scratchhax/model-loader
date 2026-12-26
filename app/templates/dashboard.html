@@ -58,13 +58,16 @@
   })();
 </script>
 
-{# ---------------- polled zone 1: the cards, and who is on them ---------------- #}
-{# First, because the cards are what the box is: a chat model, an image pipeline and a TTS
-   server are all tenants of the same hardware, and the old order led with one of them and
-   left the others as a residual in its meter. 1 s, matching the samplers behind it. #}
-{# Filled by its own poll, not pre-rendered: the first paint waited on every probe behind these
-   panels, and while an engine loads those take seconds (4.5 s for "/" on 2026-10-30). The
-   placeholder holds the space so the page does not jump when the panels land a moment later. #}
+{# ---------------- the machine: one diagram for the whole box ---------------- #}
+{# The per-GPU panels this replaced were two boxes of ring gauges and tenant rows; the
+   diagram says the same things about CPU, RAM, GPU and disk in one screen, with the
+   utilisation as motion. Loaded once - the panel's own script polls /machine/data, so
+   nothing here is swapped by HTMX and the pulse dots never restart. #}
+<div class="mt-4" hx-get="/machine" hx-trigger="load" hx-swap="innerHTML">
+  <div class="flex min-h-[19rem] items-center justify-center rounded-2xl border border-slate-200 text-[11px] text-slate-500 dark:border-slate-800">reading the machine…</div>
+</div>
+
+{# ---------------- the cards' remainder: switches, stopped tenants, engine row ---------------- #}
 <div class="mt-4" hx-get="/cards" hx-trigger="load, every 1s" hx-swap="innerHTML">
   <div class="flex min-h-[18rem] items-center justify-center rounded-2xl border border-slate-200 text-[11px] text-slate-500 dark:border-slate-800">reading the cards…</div>
 </div>

@@ -108,6 +108,19 @@ def test_escaped_mount_points_are_decoded(tmp_path):
     assert _mounts(tmp_path, text) == [("8:1", "/mnt/big disk")]
 
 
+def test_boot_partitions_are_not_disks(tmp_path):
+    # The case that motivated it: glados's 1 GB vfat EFI partition at /boot/efi came back as
+    # a named filesystem and the box bar drew it a ring of its own, permanently at 0% used.
+    text = WHEATLEY + ("1217 1201 0:48 /boot/efi /boot/efi rw,noatime - vfat /dev/nvme2n1p1 rw\n"
+                       "1218 1201 9:3 /boot /boot rw,relatime - ext4 /dev/md0p2 rw\n")
+    mounts = _mounts(tmp_path, text)
+    assert {m for _d, m in mounts} == {"/data", "/models", "/strata", "/maya/conf",
+                                       "/etc/resolv.conf", "/etc/hostname", "/etc/hosts"}
+    usage = _usage({"/models": (1011, 2760), "/etc/resolv.conf": (0, 5630)})
+    disks = hw.host_disks("/models", mounts, usage)
+    assert [d["label"] for d in disks] == ["models", "docker"]
+
+
 def test_no_mount_table_falls_back_to_the_models_dir():
     disks = hw.host_disks("/models", [], _usage({"/models": (300, 1000)}))
     assert [(d["label"], d["paths"]) for d in disks] == [("models", ["/models"])]

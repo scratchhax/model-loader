@@ -1,0 +1,342 @@
+{% from "_icons.html" import icon %}
+{#
+  THE MACHINE - the box as one diagram instead of one panel per GPU.
+
+  Four units as nodes: CPU, RAM, GPU (both cards inside the one node, each with its
+  utilisation bar, VRAM bar and a chip per tenant) and Disk. Connections where the box
+  actually has them: disk to RAM both ways (page-cache reads in, writeback out), RAM to
+  CPU (the memory bus), RAM to GPU (PCIe). Energy pulses travel those paths and the rate
+  of pulses flowing INTO a unit is that unit's own utilisation - an idle unit visibly
+  stops receiving, a busy one gets a stream - and each node's glow beats faster as its
+  utilisation rises. The old per-card panels' sparklines and tenant rows live on the
+  Engines pages now; this box answers "what is the machine doing" at a glance.
+
+  The units are MOVEABLE: grab one and drag, the wires follow (every path is recomputed
+  from the live node centres each frame, so a wire always meets the card it serves), and
+  the arrangement survives a reload in localStorage. The defaults read the orientation:
+  a left-to-right fan on a widescreen, a column on a portrait monitor - the dashboard
+  lives on both, and four cards side by side collide on the tall one.
+
+  The cards are near-opaque on purpose. The wires run centre-to-centre, so with the old
+  translucent glass every wire showed through the box it connected to; opaque cards hide
+  the inner half and the wire reads as meeting the edge.
+
+  Mechanics: rendered once on page load (the dashboard fetches it with hx-trigger="load"),
+  then a small script polls /machine/data every second and patches the numbers, bar widths
+  and chips in place, and moves the pulse dots on requestAnimationFrame - so the dots never
+  restart under an HTMX swap, because there is no swap. Under prefers-reduced-motion the
+  dots and the beats stand still and the numbers keep updating.
+#}
+<div id="machine-panel"
+     class="rounded-2xl border border-slate-200 dark:border-slate-800 ml-glass px-5 py-4 text-slate-800 dark:text-slate-200">
+  <div class="flex items-baseline justify-between gap-3">
+    <h2 class="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500 dark:text-slate-400">The machine</h2>
+    <span class="hidden text-[10px] text-slate-400 dark:text-slate-500 md:inline"
+          title="Pulses travel each connection and the rate flowing into a unit is that unit's own utilisation: CPU load, RAM in use, GPU compute, disk I/O. Drag a unit to rearrange the diagram; it stays where you put it.">
+      pulses into a unit at its own utilisation · drag a unit to rearrange</span>
+  </div>
+
+  <div id="machine-stage" class="relative mt-2 h-[24rem]">
+    <svg class="absolute inset-0 h-full w-full" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+      {# The d attributes are the widescreen defaults so a first paint without JS still shows
+         the wiring; the script recomputes every path from the node centres on its first frame. #}
+      <path id="e-disk-ram" class="machine-edge" d="M 11,47 L 42,47"/>
+      <path id="e-ram-disk" class="machine-edge" d="M 42,53 L 11,53"/>
+      <path id="e-ram-cpu"  class="machine-edge" d="M 42,50 L 74,24"/>
+      <path id="e-ram-gpu"  class="machine-edge" d="M 42,50 L 76,68"/>
+    </svg>
+    <div id="machine-pulses" class="pointer-events-none absolute inset-0"></div>
+
+    {# ---- DISK ---- #}
+    <div class="machine-unit" id="machine-unit-disk" style="left: 11%; top: 50%;">
+      <div id="machine-node-disk" class="machine-card machine-beat w-44 px-3 py-2 sm:w-48"
+           style="--ml-node-glow: rgba(16,185,129,.45);">
+        <div class="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500 dark:text-slate-400">
+          {{ icon('hard-drive', 11) }} Disk
+        </div>
+        <div id="machine-disk-num" class="mt-0.5 font-mono text-lg font-semibold tabular-nums text-slate-900 dark:text-slate-100">{{ disk.num }}</div>
+        <div id="machine-disk-sub" class="text-[10px] leading-snug tabular-nums text-slate-500 dark:text-slate-400">{{ disk.sub }}</div>
+      </div>
+    </div>
+
+    {# ---- RAM ---- #}
+    <div class="machine-unit" id="machine-unit-ram" style="left: 42%; top: 50%;">
+      <div id="machine-node-ram" class="machine-card machine-beat w-48 px-3 py-2 sm:w-52"
+           style="--ml-node-glow: rgba(167,139,250,.45);">
+        <div class="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500 dark:text-slate-400">
+          {{ icon('memory-stick', 11) }} RAM
+        </div>
+        <div id="machine-ram-num" class="mt-0.5 font-mono text-lg font-semibold tabular-nums text-slate-900 dark:text-slate-100">{{ ram.num }}</div>
+        <div id="machine-ram-sub" class="text-[10px] leading-snug tabular-nums text-slate-500 dark:text-slate-400">{{ ram.sub }}</div>
+      </div>
+    </div>
+
+    {# ---- CPU ---- #}
+    <div class="machine-unit" id="machine-unit-cpu" style="left: 74%; top: 24%;">
+      <div id="machine-node-cpu" class="machine-card machine-beat w-48 px-3 py-2 sm:w-52"
+           style="--ml-node-glow: rgba(245,158,11,.45);">
+        <div class="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500 dark:text-slate-400">
+          {{ icon('cpu', 11) }} CPU
+        </div>
+        <div id="machine-cpu-num" class="mt-0.5 font-mono text-lg font-semibold tabular-nums text-slate-900 dark:text-slate-100">{{ cpu.num }}</div>
+        <div id="machine-cpu-sub" class="text-[10px] leading-snug tabular-nums text-slate-500 dark:text-slate-400">{{ cpu.sub }}</div>
+      </div>
+    </div>
+
+    {# ---- GPU: both cards in the one node ---- #}
+    <div class="machine-unit" id="machine-unit-gpu" style="left: 76%; top: 68%;">
+      <div id="machine-node-gpu" class="machine-card machine-beat w-[20rem] max-w-[52vw] px-3 py-2"
+           style="--ml-node-glow: rgba(56,189,248,.45);">
+        <div class="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500 dark:text-slate-400">
+          {{ icon('zap', 11) }} GPU
+        </div>
+        {% for g in gpus %}
+        <div class="mt-2 rounded-lg border border-slate-200/70 dark:border-slate-700/50 bg-white/40 dark:bg-slate-900/30 px-2 py-1.5">
+          <div class="flex items-baseline justify-between gap-2">
+            {# The old panels' identity, kept: the host's card number and the name minus its
+               vendor prefix (both cards on this box share a model name, and only the number
+               says which is which). Thermals ride in one id'd span the poll replaces whole. #}
+            <span class="truncate font-mono text-[10px] text-slate-500 dark:text-slate-400"
+                  title="{{ g.name }}">GPU {{ g.index }} · {{ g.name | replace('NVIDIA GeForce ', '') | replace('AMD Radeon ', '') }}</span>
+            <span id="machine-gpu-{{ g.idx }}-therm"
+                  class="shrink-0 text-[10px] tabular-nums text-slate-400 dark:text-slate-500">{{ g.therm_txt }}</span>
+          </div>
+          <div class="mt-1 flex items-center gap-2" title="compute utilisation, last sample">
+            <div class="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+              <div id="machine-gpu-{{ g.idx }}-barfill" class="h-full rounded-full transition-all duration-1000 ease-linear"
+                   style="width: {{ g.util }}%; background: {{ g.bar_color }};"></div>
+            </div>
+            <span id="machine-gpu-{{ g.idx }}-num" class="w-9 shrink-0 text-right font-mono text-[11px] tabular-nums text-slate-600 dark:text-slate-300">{{ '%.0f' % g.util }}%</span>
+          </div>
+          <div class="mt-1 flex items-center gap-2" title="VRAM resident">
+            <div class="h-1 w-24 shrink-0 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+              <div id="machine-gpu-{{ g.idx }}-vbarfill" class="h-full rounded-full bg-sky-500 transition-all duration-1000 ease-linear"
+                   style="width: {{ g.vram_pct }}%;"></div>
+            </div>
+            <span id="machine-gpu-{{ g.idx }}-vram" class="text-[10px] tabular-nums text-slate-500 dark:text-slate-400">{{ g.vram_txt }}</span>
+          </div>
+          <div id="machine-gpu-{{ g.idx }}-chips" class="mt-1.5 flex flex-wrap gap-1">{{ g.chips_html | safe }}</div>
+        </div>
+        {% else %}
+        <div class="mt-2 text-[11px] text-slate-500 dark:text-slate-400">No GPU readings yet.</div>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+
+  <style>
+    .machine-edge { fill: none; stroke: rgb(148 163 184 / 0.5); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+    .dark .machine-edge { stroke: rgb(100 116 139 / 0.55); }
+    .machine-unit { position: absolute; transform: translate(-50%, -50%); cursor: grab; touch-action: none; }
+    .machine-unit:active { cursor: grabbing; }
+    /* Near-opaque: the wires run to each unit's centre, and with translucent glass every
+       wire showed through the box it connected to. Opaque cards hide the inner half, so a
+       wire reads as meeting the card's edge. The panel around them stays glass. */
+    .machine-card {
+      border-radius: 0.75rem; border: 1px solid rgb(203 213 225);
+      background: rgb(248 250 252 / 0.97); box-shadow: 0 1px 2px rgb(15 23 42 / 0.05);
+    }
+    .dark .machine-card { border-color: rgb(51 65 85); background: rgb(15 23 42 / 0.96); }
+    .machine-dot { position: absolute; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 9999px; }
+    /* The node's glow beats at its utilisation: the script sets the period, and a unit at
+       rest holds its shadow still rather than blinking. */
+    @keyframes machine-beat {
+      0%, 100% { box-shadow: 0 0 0 0 transparent; }
+      50%      { box-shadow: 0 0 16px -2px var(--ml-node-glow); }
+    }
+    .machine-beat { animation: machine-beat 4s ease-in-out infinite; }
+    /* The portrait column needs a taller stage than the wide fan; the script picks the
+       layout off the same query, so CSS and JS never disagree about which screen this is. */
+    @media (orientation: portrait) {
+      #machine-stage { height: 36rem; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .machine-beat { animation: none; }
+    }
+  </style>
+
+  <script>
+    (function () {
+      var stage = document.getElementById("machine-stage");
+      if (!stage) return;
+      var layer = document.getElementById("machine-pulses");
+      var COLOR = { disk: "#34d399", ram: "#a78bfa", cpu: "#fbbf24", gpu: "#38bdf8" };
+      var UNITS = ["disk", "ram", "cpu", "gpu"];
+      var els = {};
+      UNITS.forEach(function (k) { els[k] = document.getElementById("machine-unit-" + k); });
+
+      // Each path carries pulses INTO its destination unit; the rate is that unit's. The
+      // offsets separate the disk<->ram pair into two visible wires running the same way.
+      var EDGES = [
+        { a: "disk", b: "ram", off: -2.5 },
+        { a: "ram", b: "disk", off: -2.5 },
+        { a: "ram", b: "cpu", off: 0 },
+        { a: "ram", b: "gpu", off: 0 },
+      ].map(function (e) {
+        e.path = document.getElementById("e-" + e.a + "-" + e.b);
+        e.len = 1;
+        e.acc = Math.random();
+        return e;
+      });
+
+      // ---- where the units sit ----
+      var STORE = "ml-machine-pos-v1";
+      var saved = {};
+      try { saved = JSON.parse(localStorage.getItem(STORE) || "{}") || {}; } catch (err) { saved = {}; }
+      var portrait = window.matchMedia("(orientation: portrait)");
+      var LAYOUTS = {
+        // Widescreen: left to right, disk and RAM on the bus, CPU and GPU hanging off it.
+        wide:  { disk: [11, 50], ram: [42, 50], cpu: [74, 24], gpu: [76, 68] },
+        // Portrait at any width: a column. Four cards side by side collide on a tall screen.
+        stack: { disk: [32, 12], ram: [52, 36], cpu: [30, 62], gpu: [68, 80] },
+      };
+      function place() {
+        var d = portrait.matches ? LAYOUTS.stack : LAYOUTS.wide;
+        UNITS.forEach(function (k) {
+          var p = saved[k] || d[k];
+          p = [Math.min(90, Math.max(10, p[0])), Math.min(92, Math.max(8, p[1]))];
+          els[k].style.left = p[0] + "%";
+          els[k].style.top = p[1] + "%";
+        });
+      }
+      place();
+      if (portrait.addEventListener) portrait.addEventListener("change", place);
+      else if (portrait.addListener) portrait.addListener(place);   // older Safari
+
+      // ---- dragging: the wires follow because every frame recomputes them ----
+      UNITS.forEach(function (k) {
+        var el = els[k];
+        el.addEventListener("pointerdown", function (ev) {
+          if (ev.target.closest("button")) return;       // the eject button stays a button
+          ev.preventDefault();
+          var s = stage.getBoundingClientRect();
+          var gx = ev.clientX - (s.left + s.width * parseFloat(el.style.left) / 100);
+          var gy = ev.clientY - (s.top + s.height * parseFloat(el.style.top) / 100);
+          el.setPointerCapture(ev.pointerId);
+          var move = function (e2) {
+            var x = ((e2.clientX - gx - s.left) / s.width) * 100;
+            var y = ((e2.clientY - gy - s.top) / s.height) * 100;
+            var p = [Math.round(Math.min(90, Math.max(10, x)) * 10) / 10,
+                     Math.round(Math.min(92, Math.max(8, y)) * 10) / 10];
+            saved[k] = p;
+            el.style.left = p[0] + "%";
+            el.style.top = p[1] + "%";
+          };
+          var up = function () {
+            el.removeEventListener("pointermove", move);
+            el.removeEventListener("pointerup", up);
+            el.removeEventListener("pointercancel", up);
+            try { localStorage.setItem(STORE, JSON.stringify(saved)); } catch (err) {}
+          };
+          el.addEventListener("pointermove", move);
+          el.addEventListener("pointerup", up);
+          el.addEventListener("pointercancel", up);
+        });
+      });
+
+      // ---- the wires, from where the cards actually are ----
+      function centre(k) {
+        var s = stage.getBoundingClientRect(), r = els[k].getBoundingClientRect();
+        return { x: ((r.left + r.width / 2 - s.left) / s.width) * 100,
+                 y: ((r.top + r.height / 2 - s.top) / s.height) * 100 };
+      }
+      function drawEdges() {
+        EDGES.forEach(function (e) {
+          var p = centre(e.a), q = centre(e.b);
+          var dx = q.x - p.x, dy = q.y - p.y;
+          var n = Math.sqrt(dx * dx + dy * dy) || 1;
+          var ox = (-dy / n) * e.off, oy = (dx / n) * e.off;
+          e.path.setAttribute("d", "M " + (p.x + ox) + " " + (p.y + oy) +
+                                   " L " + (q.x + ox) + " " + (q.y + oy));
+          e.len = e.path.getTotalLength();
+        });
+      }
+
+      // ---- pulses: into a unit at that unit's own utilisation ----
+      var rates = { cpu: 0, ram: 0, gpu: 0, disk: 0 };
+      var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      var dots = [];
+
+      function spawn(e) {
+        var d = document.createElement("div");
+        d.className = "machine-dot";
+        d.style.background = COLOR[e.b];
+        d.style.boxShadow = "0 0 8px 1px " + COLOR[e.b];
+        layer.appendChild(d);
+        dots.push({ el: d, e: e, t: 0, dur: 1.7 + Math.random() * 0.5 });
+      }
+
+      var last = performance.now();
+      function frame(now) {
+        var dt = Math.min(0.1, (now - last) / 1000);
+        last = now;
+        drawEdges();
+        if (!reduce) {
+          for (var i = 0; i < EDGES.length; i++) {
+            var e = EDGES[i];
+            e.acc += dt * (rates[e.b] || 0) * 2.2;
+            while (e.acc >= 1) { e.acc -= 1; spawn(e); }
+          }
+          for (var j = dots.length - 1; j >= 0; j--) {
+            var p = dots[j];
+            p.t += dt / p.dur;
+            if (p.t >= 1) { p.el.remove(); dots.splice(j, 1); continue; }
+            var pt = p.e.path.getPointAtLength(p.e.len * p.t);
+            p.el.style.left = pt.x + "%";
+            p.el.style.top = pt.y + "%";
+            p.el.style.opacity = String(Math.min(1, p.t * 8, (1 - p.t) * 5));
+          }
+        }
+        requestAnimationFrame(frame);
+      }
+      requestAnimationFrame(frame);
+
+      function txt(id, v) {
+        var el = document.getElementById(id);
+        if (el && v != null) el.textContent = v;
+      }
+      function beat(id, r) {
+        var el = document.getElementById(id);
+        if (!el) return;
+        if (r > 0.03 && !reduce) {
+          el.style.animationDuration = (4.5 - 3.5 * Math.min(1, r)).toFixed(2) + "s";
+          el.style.animationPlayState = "running";
+        } else {
+          el.style.animationPlayState = "paused";
+        }
+      }
+
+      function poll() {
+        fetch("/machine/data", { cache: "no-store" })
+          .then(function (r) { return r.json(); })
+          .then(function (d) {
+            rates = d.rates || rates;
+            txt("machine-cpu-num", d.cpu && d.cpu.num);
+            txt("machine-cpu-sub", d.cpu && d.cpu.sub);
+            txt("machine-ram-num", d.ram && d.ram.num);
+            txt("machine-ram-sub", d.ram && d.ram.sub);
+            txt("machine-disk-num", d.disk && d.disk.num);
+            txt("machine-disk-sub", d.disk && d.disk.sub);
+            (d.gpus || []).forEach(function (g) {
+              txt("machine-gpu-" + g.idx + "-num", g.num);
+              txt("machine-gpu-" + g.idx + "-therm", g.therm_txt);
+              txt("machine-gpu-" + g.idx + "-vram", g.vram_txt);
+              var bar = document.getElementById("machine-gpu-" + g.idx + "-barfill");
+              if (bar) { bar.style.width = g.bar_pct + "%"; bar.style.background = g.bar_color; }
+              var vb = document.getElementById("machine-gpu-" + g.idx + "-vbarfill");
+              if (vb) vb.style.width = g.vram_pct + "%";
+              var chips = document.getElementById("machine-gpu-" + g.idx + "-chips");
+              if (chips && g.chips_html != null) chips.innerHTML = g.chips_html;
+            });
+            beat("machine-node-cpu", rates.cpu);
+            beat("machine-node-ram", rates.ram);
+            beat("machine-node-disk", rates.disk);
+            beat("machine-node-gpu", d.gpu_rate || 0);
+          })
+          .catch(function () { /* a failed poll leaves the last numbers on screen */ });
+      }
+      poll();
+      setInterval(poll, 1000);
+    })();
+  </script>
+</div>

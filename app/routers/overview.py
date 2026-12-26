@@ -14,7 +14,7 @@ from ..config import settings
 from ..downloader import manager
 from ..fit import _gpu_tenants, _solo_backend
 from ..utils import human_bytes
-from ..web import templates
+from ..web import heat, templates
 from .power import _host_stats_context, _power_context, _power_settings_context
 
 router = APIRouter()
@@ -661,6 +661,86 @@ def _ring(segs: list[dict]) -> list[dict]:
         out.append({**s, "dash": round(max(0.5, run - _RING_GAP), 2), "offset": round(-at, 2)})
         at += run
     return out
+
+
+@router.get("/machine", response_class=HTMLResponse)
+async def machine_partial(request: Request) -> HTMLResponse:
+    """The machine diagram: the box's four units as nodes, pulses into a unit at its own
+    utilisation. Rendered once on page load - after that the browser patches the numbers
+    from /machine/data and the pulse loop reads the same rates, so nothing here is polled
+    by HTMX and nothing restarts under it."""
+    llm = await _llm_activity()
+    payload = await asyncio.to_thread(_machine_payload, llm)
+    return templates.TemplateResponse("_machine.html", {"request": request, **payload})
+
+
+@router.get("/machine/data")
+async def machine_data() -> dict:
+    """The same payload as /machine's first paint, once a second: numbers, bar colours,
+    chips HTML and the four pulse rates."""
+    llm = await _llm_activity()
+    return await asyncio.to_thread(_machine_payload, llm)
+
+
+def _machine_payload(llm: dict[str, dict], strip: dict | None = None) -> dict:
+    """The machine diagram's whole contract in one dict: what each unit shows, and the rate
+    its inbound pulses travel at. Built on _cards_context so the GPU node's chips and the
+    card panels it replaced agree about who is on which card; the chips are rendered HERE,
+    once, and handed to the browser as a string so first paint and poll cannot disagree."""
+    ctx = _cards_context(llm, strip)
+    load = hw.host_load()
+    ram_total = hw.host_ram_gb()
+    ram_avail = hw.host_ram_available_gb()
+    ram_used = max(0.0, ram_total - ram_avail)
+    arena = hw.strata_arena_gb()
+    disk = hw.disk_io_rates()
+    gpus = []
+    for i, p in enumerate(ctx["panels"]):
+        c = p["card"]
+        # The thermals as ONE string the poll replaces whole: temp, power against its enforced
+        # cap, and the fan when the card reports one. Built here so the first paint and every
+        # poll spell it identically - the old panel's header said "120 / 175 W · fan 30%".
+        therm = f"{c.temp_c:.0f}°C · {c.power_w:.0f}"
+        if c.power_cap_w:
+            therm += f" / {c.power_cap_w:.0f}"
+        therm += " W"
+        if c.fan_pct:
+            therm += f" · fan {c.fan_pct:.0f}%"
+        gpus.append({
+            "idx": i, "index": c.index, "name": c.name,
+            "util": round(c.util_pct, 1),
+            "num": f"{c.util_pct:.0f}%",
+            "bar_pct": round(c.util_pct, 1),
+            "bar_color": heat(c.util_pct / 100.0),
+            "therm_txt": therm,
+            "vram_pct": round(c.vram_pct, 1),
+            "vram_txt": f"{c.vram_used_gb:.1f}/{c.vram_total_gb:.0f} GB",
+            "rate": min(1.0, c.util_pct / 100.0),
+            "chips_html": templates.env.get_template("_machine_chips.html").render(panel=p),
+        })
+    cpu_pct = load["pct"] if load.get("ok") else 0.0
+    gpu_rate = max((g["rate"] for g in gpus), default=0.0)
+    return {
+        "cpu": {"num": f"{cpu_pct:.0f}%",
+                "sub": f"load {load['load1']:.2f} · {load['cores']} cores"},
+        "ram": {"num": f"{ram_used:.1f}/{ram_total:.0f} GB" if ram_total else "no reading",
+                "sub": ((f"{100.0 * ram_used / ram_total:.0f}% in use"
+                         + (f" · {arena:.0f} GB pinned by strata" if arena else ""))
+                        if ram_total else "meminfo is not answering")},
+        "disk": {"num": f"{disk['read_mbps']:.1f} MB/s",
+                 "sub": (f"read · {disk['write_mbps']:.1f} MB/s write · "
+                         f"{disk['iops']:.0f} iops · {disk['device'] or 'no device'}")},
+        "gpus": gpus,
+        "gpu_rate": gpu_rate,
+        "rates": {
+            "cpu": min(1.0, cpu_pct / 100.0),
+            "ram": min(1.0, ram_used / ram_total) if ram_total else 0.0,
+            "gpu": gpu_rate,
+            # 500 MB/s and 2000 iops are the reference ceilings: a models-dir read at full
+            # tilt saturates the pulses, an idle box sends almost none.
+            "disk": min(1.0, max(disk["read_mbps"] / 500.0, disk["iops"] / 2000.0)),
+        },
+    }
 
 
 @router.get("/cards", response_class=HTMLResponse)

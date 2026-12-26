@@ -1,0 +1,249 @@
+"""The machine diagram's new telemetry, its payload math, and its two endpoints.
+
+The disk sampler is the box's first I/O figure - hw.py knew capacity only - a delta over
+/proc/diskstats, pinned to the models disk when the mount table says which that is and
+totalling every device it can see when it does not. The payload turns each unit's telemetry
+into a pulse rate (the rate INTO a unit is that unit's own utilisation), /machine renders
+the topology once, and /machine/data re-answers it every second for the browser's patch loop.
+"""
+from __future__ import annotations
+
+import pytest
+
+from app import hw
+from app.config import settings
+from app.routers import overview
+
+from test_gpu_activity import LLM, _wire
+from test_routes_smoke import web  # noqa: F401 - the shared empty-box fixture
+
+
+@pytest.fixture(autouse=True)
+def _fresh_disk_io_cache():
+    """The sampler's counters are module state, like the router and backend-host caches:
+    each test seeds and deltas its own."""
+    hw._DISK_IO_CACHE.clear()
+
+
+# A real /proc/diskstats table: two whole disks, two partitions (excluded - a partition's
+# counters are the disk's, and the anchored name regex says so), 14 fields each.
+DISKSTATS = """\
+199       0 nvme0n1 500 0 100000 40 0 0 2000 80 0 300 0 0
+259       0 nvme0n1p1 500 0 100000 40 0 0 2000 80 0 300 0 0
+  8       0 sdb 10 0 5000 5 0 0 30 2 0 20 0 0
+  8       1 sdb1 9 0 4000 4 0 0 25 2 0 18 0 0
+"""
+
+MOUNTS = """\
+/dev/nvme0n1p1 / ext4 rw,relatime 0 0
+/dev/sdb1 /models tank rw,relatime 0 0
+tmpfs /dev/shm tmpfs rw,nosuid,nodev 0 0
+"""
+
+
+def _fake_path(files):
+    """A Path stand-in serving canned /proc tables, keyed by the path it is opened with."""
+    class P:
+        def __init__(self, s):
+            self.s = str(s)
+
+        def read_text(self, encoding="utf-8"):
+            return files[self.s]
+    return P
+
+
+class TestDiskstatsParsing:
+    def test_the_table_is_parsed_to_whole_disks_only(self, monkeypatch):
+        monkeypatch.setattr(hw, "Path", _fake_path({"/proc/diskstats": DISKSTATS}))
+        # (sectors_read, sectors_written, reads_completed, writes_completed) per device;
+        # partitions (nvme0n1p1, sdb1) are not disks and stay out.
+        assert hw._diskstats_snapshot() == {
+            "nvme0n1": (100000, 2000, 500, 0),
+            "sdb": (5000, 30, 10, 0),
+        }
+
+    def test_a_missing_table_is_empty_not_an_exception(self, monkeypatch):
+        class P:
+            def __init__(self, s):
+                pass
+
+            def read_text(self, encoding="utf-8"):
+                raise OSError("no diskstats here")
+        monkeypatch.setattr(hw, "Path", P)
+        assert hw._diskstats_snapshot() == {}
+
+
+class TestModelsDiskDevice:
+    def test_the_mount_that_names_the_models_dir_wins(self, monkeypatch):
+        monkeypatch.setattr(hw, "Path", _fake_path({"/proc/mounts": MOUNTS}))
+        monkeypatch.setattr(settings, "models_dir", "/models")
+        assert hw._models_disk_device() == "sdb1"
+
+    def test_a_nested_mount_beats_the_one_above_it(self, monkeypatch):
+        mounts = MOUNTS + "/dev/nvme0n1p1 /models/deep ext4 rw 0 0\n"
+        monkeypatch.setattr(hw, "Path", _fake_path({"/proc/mounts": mounts}))
+        monkeypatch.setattr(settings, "models_dir", "/models/deep")
+        assert hw._models_disk_device() == "nvme0n1p1"
+
+    def test_the_root_mount_matches_anything_below_it(self, monkeypatch):
+        # A models dir on the root filesystem: without the "/" special case the only mount
+        # that covers it matches nothing, and the disk goes unnamed.
+        mounts = "/dev/nvme0n1p1 / ext4 rw,relatime 0 0\ntmpfs /dev/shm tmpfs rw 0 0\n"
+        monkeypatch.setattr(hw, "Path", _fake_path({"/proc/mounts": mounts}))
+        monkeypatch.setattr(settings, "models_dir", "/home/someone/models")
+        assert hw._models_disk_device() == "nvme0n1p1"
+
+    def test_no_device_mount_says_nothing(self, monkeypatch):
+        monkeypatch.setattr(hw, "Path",
+                            _fake_path({"/proc/mounts": "tmpfs /dev/shm tmpfs rw 0 0\n"}))
+        monkeypatch.setattr(settings, "models_dir", "/models")
+        assert hw._models_disk_device() == ""
+
+
+class TestDiskIoRates:
+    def test_the_first_call_seeds_the_counters_and_returns_zeros(self, monkeypatch):
+        monkeypatch.setattr(hw, "_models_disk_device", lambda: "nvme0n1")
+        monkeypatch.setattr(hw, "_diskstats_snapshot",
+                            lambda: {"nvme0n1": (100, 50, 10, 5)})
+        monkeypatch.setattr(hw.time, "time", lambda: 1000.0)
+        assert hw.disk_io_rates() == {
+            "read_mbps": 0.0, "write_mbps": 0.0, "iops": 0.0, "device": "nvme0n1"}
+
+    def test_the_rates_are_the_delta_over_the_previous_call(self, monkeypatch):
+        monkeypatch.setattr(hw, "_models_disk_device", lambda: "nvme0n1")
+        snap = {"nvme0n1": [0, 0, 0, 0], "sdb": [9, 9, 9, 9]}   # lists: mutated between calls
+        monkeypatch.setattr(hw, "_diskstats_snapshot", lambda: snap)
+        t = [1000.0]
+        monkeypatch.setattr(hw.time, "time", lambda: t[0])
+        hw.disk_io_rates()                                        # seed at zero
+        snap["nvme0n1"] = [1953125, 3906250, 1000, 500]
+        t[0] = 1001.0
+        # 1953125 sectors x 512 B = 1 GB in a second; the other disk is not counted at all.
+        assert hw.disk_io_rates() == {
+            "read_mbps": 1000.0, "write_mbps": 2000.0, "iops": 1500.0, "device": "nvme0n1"}
+        # Counters that went backwards read as idle, never negative.
+        snap["nvme0n1"] = [10, 10, 10, 10]
+        t[0] = 1002.0
+        assert hw.disk_io_rates()["read_mbps"] == 0.0
+
+    def test_an_unknown_models_disk_totals_every_device_it_can_see(self, monkeypatch):
+        monkeypatch.setattr(hw, "_models_disk_device", lambda: "")
+        snap = {"nvme0n1": [0, 0, 0, 0], "sdb": [0, 0, 0, 0]}
+        monkeypatch.setattr(hw, "_diskstats_snapshot", lambda: snap)
+        t = [1000.0]
+        monkeypatch.setattr(hw.time, "time", lambda: t[0])
+        hw.disk_io_rates()
+        snap["nvme0n1"] = [1953125, 0, 0, 0]
+        snap["sdb"] = [0, 0, 0, 100]
+        t[0] = 1001.0
+        out = hw.disk_io_rates()
+        assert out["device"] == "nvme0n1+sdb"       # named for the sum, not a lie about one disk
+        assert out["read_mbps"] == 1000.0 and out["iops"] == 100.0
+
+    def test_a_call_within_fifty_ms_of_the_last_reads_nothing(self, monkeypatch):
+        monkeypatch.setattr(hw, "_models_disk_device", lambda: "nvme0n1")
+        snap = {"nvme0n1": [0, 0, 0, 0]}
+        monkeypatch.setattr(hw, "_diskstats_snapshot", lambda: snap)
+        t = [1000.0]
+        monkeypatch.setattr(hw.time, "time", lambda: t[0])
+        hw.disk_io_rates()
+        snap["nvme0n1"] = [1953125, 0, 0, 0]
+        t[0] = 1000.01
+        assert hw.disk_io_rates()["read_mbps"] == 0.0
+
+    def test_a_partition_mount_resolves_to_the_whole_disk(self, monkeypatch):
+        # The mount says nvme0n1p1; diskstats says nvme0n1. The rates are the disk's, and
+        # the other disk in the box is not counted.
+        monkeypatch.setattr(hw, "_models_disk_device", lambda: "nvme0n1p1")
+        snap = {"nvme0n1": [0, 0, 0, 0], "sda": [0, 0, 0, 0]}
+        monkeypatch.setattr(hw, "_diskstats_snapshot", lambda: snap)
+        t = [1000.0]
+        monkeypatch.setattr(hw.time, "time", lambda: t[0])
+        hw.disk_io_rates()
+        snap["nvme0n1"] = [1953125, 0, 0, 0]
+        snap["sda"] = [0, 0, 0, 500]
+        t[0] = 1001.0
+        out = hw.disk_io_rates()
+        assert out == {"read_mbps": 1000.0, "write_mbps": 0.0, "iops": 0.0, "device": "nvme0n1"}
+
+
+class TestMachinePayload:
+    def test_each_units_pulse_rate_is_its_own_utilisation(self, monkeypatch):
+        _wire(monkeypatch)
+        p = overview._machine_payload(LLM)
+        # cpu 9.4% of cores; ram 24 of 64 GB in use; gpu the BUSIEST card's 37%; disk
+        # max(12/500, 40/2000) against the reference ceilings.
+        assert p["rates"] == pytest.approx(
+            {"cpu": 0.094, "ram": 0.375, "gpu": 0.37, "disk": 0.024})
+        assert p["gpu_rate"] == pytest.approx(0.37)
+
+    def test_the_numbers_each_unit_says(self, monkeypatch):
+        _wire(monkeypatch)
+        p = overview._machine_payload(LLM)
+        assert p["cpu"]["num"] == "9%" and p["cpu"]["sub"] == "load 1.50 · 16 cores"
+        assert p["ram"]["num"] == "24.0/64 GB" and p["ram"]["sub"] == "38% in use"
+        assert p["disk"]["num"] == "12.0 MB/s"
+        assert p["disk"]["sub"] == "read · 3.0 MB/s write · 40 iops · nvme0n1"
+
+    def test_the_arena_is_named_when_strata_pins_it(self, monkeypatch):
+        _wire(monkeypatch)
+        monkeypatch.setattr(hw, "strata_arena_gb", lambda: 12.0)
+        p = overview._machine_payload(LLM)
+        assert p["ram"]["sub"] == "38% in use · 12 GB pinned by strata"
+
+    def test_no_meminfo_says_so_and_pulses_nothing(self, monkeypatch):
+        _wire(monkeypatch)
+        monkeypatch.setattr(hw, "host_ram_gb", lambda: 0.0)
+        monkeypatch.setattr(hw, "host_ram_available_gb", lambda: 0.0)
+        p = overview._machine_payload(LLM)
+        assert p["ram"]["num"] == "no reading"
+        assert p["ram"]["sub"] == "meminfo is not answering"
+        assert p["rates"]["ram"] == 0.0
+
+    def test_a_load_average_above_the_core_count_saturates(self, monkeypatch):
+        _wire(monkeypatch)
+        monkeypatch.setattr(hw, "host_load", lambda: {
+            "load1": 40.0, "load5": 30.0, "load15": 20.0, "cores": 16, "pct": 250.0, "ok": True})
+        assert overview._machine_payload(LLM)["rates"]["cpu"] == 1.0
+
+    def test_the_disk_rate_saturates_at_its_reference_ceiling(self, monkeypatch):
+        _wire(monkeypatch)
+        monkeypatch.setattr(hw, "disk_io_rates", lambda: {
+            "read_mbps": 900.0, "write_mbps": 0.0, "iops": 10.0, "device": "sdb"})
+        assert overview._machine_payload(LLM)["rates"]["disk"] == 1.0
+
+    def test_the_gpu_node_carries_both_cards_with_thermals_and_chips(self, monkeypatch):
+        _wire(monkeypatch)
+        p = overview._machine_payload(LLM)
+        assert [g["index"] for g in p["gpus"]] == [0, 1]
+        # The old panels' thermals, spelled identically: power against the enforced cap,
+        # and a card whose fan reads zero is not told about its fan.
+        assert p["gpus"][0]["therm_txt"] == "57°C · 120 / 175 W · fan 30%"
+        assert p["gpus"][1]["therm_txt"] == "52°C · 1 / 175 W"
+        assert p["gpus"][0]["num"] == "37%" and p["gpus"][1]["num"] == "0%"
+        assert "llama-gpu0" in p["gpus"][0]["chips_html"] and "64 tok/s" in p["gpus"][0]["chips_html"]
+        assert "comfy" in p["gpus"][1]["chips_html"]
+
+
+class TestMachineEndpoints:
+    def test_the_dashboard_loads_the_machine_once(self, web):
+        # Once, not on a poll: the panel's own script patches the numbers, so an HTMX swap
+        # here would restart the pulse dots every second.
+        assert 'hx-get="/machine" hx-trigger="load"' in web.get("/").text
+
+    def test_machine_renders_the_topology(self, web):
+        r = web.get("/machine")
+        assert r.status_code == 200
+        assert "The machine" in r.text and "ml-glass" in r.text
+        for node in ("machine-node-cpu", "machine-node-ram",
+                     "machine-node-disk", "machine-node-gpu"):
+            assert f'id="{node}"' in r.text
+        assert "No GPU readings yet" in r.text      # the empty box's GPU node says so
+
+    def test_machine_data_is_the_same_contract_as_json(self, web):
+        d = web.get("/machine/data")
+        assert d.status_code == 200
+        payload = d.json()
+        assert set(payload) == {"cpu", "ram", "disk", "gpus", "gpu_rate", "rates"}
+        assert set(payload["rates"]) == {"cpu", "ram", "gpu", "disk"}
+        assert payload["gpus"] == []                # empty box: no cards, no chips

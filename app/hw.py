@@ -1208,6 +1208,91 @@ def host_series() -> tuple[list[tuple[float, float]], list[tuple[float, float]]]
     with _HOST_HIST_LOCK:
         return [(t, p) for t, p, _r in _host_history], [(t, r) for t, _p, r in _host_history]
 
+# ---------- disk I/O ----------
+# /proc/diskstats is system-wide, so inside a container it still reports the HOST's counters -
+# the same trick /proc/meminfo and /proc/loadavg play. The machine diagram's DISK unit pulses
+# on this, and it is the only I/O figure the box had: everything else here was capacity.
+_DISKSTATS_RE = re.compile(r"^(sd[a-z]+|nvme\d+n\d+|md\d+|vd[a-z]+|xvd[a-z]+)$")
+# (sectors_read, sectors_written, reads_completed, writes_completed) per physical device.
+_DISK_IO_CACHE: dict = {}
+
+
+def _diskstats_snapshot() -> dict[str, tuple[int, int, int, int]]:
+    out: dict[str, tuple[int, int, int, int]] = {}
+    try:
+        text = Path("/proc/diskstats").read_text(encoding="utf-8")
+    except OSError:
+        return out
+    for line in text.splitlines():
+        f = line.split()
+        if len(f) < 14 or not _DISKSTATS_RE.match(f[2]):
+            continue
+        out[f[2]] = (int(f[5]), int(f[9]), int(f[3]), int(f[7]))
+    return out
+
+
+def _models_disk_device() -> str:
+    """The device backing the models dir, by longest-prefix match over /proc/mounts.
+
+    A partition name is a fine answer - disk_io_rates resolves it to the whole disk when the
+    kernel's diskstats lists that instead (nvme0n1p1 -> nvme0n1, sdb1 -> sdb). Empty when the
+    mount table does not say (an overlay, a bind the kernel reports oddly), and the caller
+    then sums every physical device it can see - one wrong disk name is worse than an
+    unnamed total.
+    """
+    target = str(settings.models_dir)
+    best_len, best = -1, ""
+    try:
+        for line in Path("/proc/mounts").read_text(encoding="utf-8").splitlines():
+            f = line.split()
+            if len(f) < 2 or not f[0].startswith("/dev/"):
+                continue
+            mp = f[1].rstrip("/") or "/"
+            # The root mount matches ANY target below it; a bare "/" would otherwise only
+            # match the models dir when the models dir IS "/".
+            if (mp == "/" or target == mp or target.startswith(mp + "/")) and len(mp) > best_len:
+                best_len, best = len(mp), f[0].rsplit("/", 1)[-1]
+    except OSError:
+        pass
+    return best
+
+
+def disk_io_rates() -> dict:
+    """Read/write MB/s and IOPS on the models disk since the previous call, zeros on the first.
+
+    A delta sampler with no thread of its own: whoever asks first seeds the counters, whoever
+    asks a second later gets the rate. One stale second of idle is a small under-read, which
+    is the honest direction for a pulse rate.
+    """
+    out = {"read_mbps": 0.0, "write_mbps": 0.0, "iops": 0.0, "device": ""}
+    snap = _diskstats_snapshot()
+    if not snap:
+        return out
+    dev = _models_disk_device()
+    if dev and dev not in snap:
+        # The mount names a partition; diskstats names whole disks. nvme0n1p1 -> nvme0n1,
+        # sdb1 -> sdb. When even the stripped name is absent, fall through to the total.
+        base = re.sub(r"p?\d+$", "", dev)
+        if base in snap:
+            dev = base
+    keys = [dev] if dev in snap else sorted(snap)
+    tot = tuple(sum(snap[k][i] for k in keys) for i in range(4))
+    out["device"] = dev if dev in snap else "+".join(keys)
+    now = time.time()
+    prev = _DISK_IO_CACHE.get("v")
+    _DISK_IO_CACHE["v"] = (now, tot)
+    if prev is None:
+        return out
+    dt = now - prev[0]
+    if dt <= 0.05:
+        return out
+    d = [max(0, tot[i] - prev[1][i]) for i in range(4)]
+    out["read_mbps"] = round(d[0] * 512 / 1e6 / dt, 1)
+    out["write_mbps"] = round(d[1] * 512 / 1e6 / dt, 1)
+    out["iops"] = round((d[2] + d[3]) / dt, 1)
+    return out
+
+
 def host_disk_gb(path: Path | str) -> tuple[float, float]:
     """(free, total) GiB for the filesystem holding `path`. (0.0, 0.0) if it cannot be read.
 
@@ -1262,12 +1347,17 @@ def _read_mounts(mountinfo: str = "/proc/self/mountinfo") -> list[tuple[str, str
         f, r = left.split(), right.split()
         if not sep or len(f) < 5 or not r or r[0] not in _REAL_FS:
             continue
+        point = _unescape_mount(f[4])
+        # Boot partitions are firmware plumbing, not filesystems anyone watches: the box bar
+        # drew the 1 GB vfat EFI partition as a ring of its own, and /boot holds the kernels.
+        if point == "/boot" or point.startswith("/boot/"):
+            continue
         key = f[2]
         if r[0] == "zfs" and len(r) > 1:
             key = "zfs:" + r[1].split("/", 1)[0]
         elif r[0] == "btrfs" and len(r) > 1:
             key = "btrfs:" + r[1]
-        out.append((key, _unescape_mount(f[4])))
+        out.append((key, point))
     return out
 
 
