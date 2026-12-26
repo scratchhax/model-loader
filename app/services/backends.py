@@ -159,6 +159,44 @@ def _extract_ports(attrs: dict) -> tuple[list[str], int | None]:
     return result, (internal if internal is not None else any_port)
 
 
+# Name -> address resolution for probing backends. Compose networks resolve container
+# names through docker's embedded DNS; a host-run instance has no such DNS, and
+# `http://strata:8080` from the host is a resolution failure that reads as "no model" on
+# a box that plainly holds one - which is what a development instance beside the live
+# container showed. The container's own address is reachable from the host AND from every
+# container on the network, so the name resolves through docker's inspect data.
+_backend_hosts: dict[str, tuple[float, str]] = {}
+_BACKEND_HOST_TTL_S = 15.0
+
+
+def backend_host(name: str) -> str:
+    """The address a backend container is reachable at, from wherever THIS instance runs.
+
+    Cached briefly: docker hands a container a new address after a restart, and the TTL
+    bounds the stale window (a probe or two fails, then the next resolve heals it).
+    Falls back to the name when docker has no answer - no socket, container gone, no
+    IPv4 - because inside the compose network the name always resolves.
+    """
+    now = time.time()
+    hit = _backend_hosts.get(name)
+    if hit and now - hit[0] < _BACKEND_HOST_TTL_S:
+        return hit[1]
+    host = name
+    client = _docker_client()
+    if client is not None:
+        try:
+            attrs = client.containers.get(name).attrs or {}
+            nets = (attrs.get("NetworkSettings") or {}).get("Networks") or {}
+            ip = next((n.get("IPAddress") or "" for n in nets.values()
+                       if ":" not in (n.get("IPAddress") or "")), "")
+            if ip:
+                host = ip
+        except Exception:  # noqa: BLE001 - a resolution failure must not fail the probe
+            pass
+    _backend_hosts[name] = (now, host)
+    return host
+
+
 def _api_key_from_attrs(attrs: dict) -> str:
     """The llama-server --api-key, if the container was started with one.
 
@@ -268,7 +306,7 @@ async def _probe_loaded_model(
     """
     if internal_port is None:
         return None, None, None, None, None, None
-    url = f"http://{container_name}:{internal_port}/v1/models"
+    url = f"http://{backend_host(container_name)}:{internal_port}/v1/models"
     try:
         r = await _http().get(url, timeout=httpx.Timeout(2.0, read=3.0),
                               headers=auth_headers(container_name))

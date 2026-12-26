@@ -922,6 +922,18 @@ _HOST_SENSORS_PATH = Path(os.environ.get("HOST_SENSORS_PATH") or "/data/host_sen
 _HOST_SENSORS_MAX_AGE_S = 15.0     # a stale file is worse than no file
 
 
+def _host_sensors_candidates() -> list[Path]:
+    """Where the publisher's file might be, in the order to look.
+
+    The container path first (the live instance's own), then this instance's data dir: a
+    host-run development instance has no /data, and when it shares the live instance's data
+    dir - the supported way to run beside the container - the published file is right there
+    and the "no CPU data" warning was a mount detail, not a missing reading.
+    """
+    out = [_HOST_SENSORS_PATH, Path(settings.data_dir) / "host_sensors.json"]
+    return out
+
+
 def host_sensors() -> dict:
     """CPU package power and host temperatures, published by host-sensors.service.
 
@@ -929,14 +941,16 @@ def host_sensors() -> dict:
     so if that unit is not running this genuinely cannot be known, and guessing would undermine
     the one number the page exists to provide.
     """
-    try:
-        raw = json.loads(_HOST_SENSORS_PATH.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    ts = float(raw.get("ts") or 0)
-    if ts and (time.time() - ts) > _HOST_SENSORS_MAX_AGE_S:
-        return {"stale": True, "age_s": round(time.time() - ts, 1)}
-    return raw
+    for path in _host_sensors_candidates():
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        ts = float(raw.get("ts") or 0)
+        if ts and (time.time() - ts) > _HOST_SENSORS_MAX_AGE_S:
+            return {"stale": True, "age_s": round(time.time() - ts, 1)}
+        return raw
+    return {}
 
 
 def host_nvidia_cards() -> list[GpuCard]:

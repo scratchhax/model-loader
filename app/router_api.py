@@ -182,7 +182,7 @@ def _backends(include_stopped: bool = False) -> list[dict]:
             key = services.api_key_of(c.attrs)
             out.append({"name": c.name, "engine": engine, "running": running,
                         "cpu_only": engine == "llama" and _cpu_only(c.attrs),
-                        "url": f"http://{c.name}:{port}" if port else "", "models": [],
+                        "url": f"http://{services.backend_host(c.name)}:{port}" if port else "", "models": [],
                         "headers": {"Authorization": f"Bearer {key}"} if key else {},
                         "started_at": str((c.attrs.get("State") or {}).get("StartedAt") or "")})
     except Exception:  # noqa: BLE001 - a docker hiccup is "nothing found", never a 500

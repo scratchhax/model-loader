@@ -9,7 +9,8 @@ import httpx
 from docker.errors import DockerException, NotFound
 
 
-from .backends import _extract_ports, _probe_loaded_model, auth_headers, engine_for
+from .backends import (_extract_ports, _probe_loaded_model, auth_headers,
+                      backend_host, engine_for)
 from .. import engine_registry
 from .dockerbase import _docker_client
 from .hotpath import _http
@@ -411,7 +412,7 @@ async def _slot_states(container_name: str, internal_port: int, model_id: str) -
     All of them, not just slot 0: one response carries the lot, and a request can land on any
     slot, so reading only the first reported idle for every request that landed elsewhere.
     """
-    url = f"http://{container_name}:{internal_port}/slots"
+    url = f"http://{backend_host(container_name)}:{internal_port}/slots"
     try:
         r = await _http().get(url, params={"model": model_id},
                               timeout=httpx.Timeout(1.5, read=2.0),
@@ -448,7 +449,7 @@ async def _props_state(container_name: str, internal_port: int, model_id: str) -
         return cached[1]
     out: dict = {}
     try:
-        r = await _http().get(f"http://{container_name}:{internal_port}/props",
+        r = await _http().get(f"http://{backend_host(container_name)}:{internal_port}/props",
                               params={"model": model_id},
                               timeout=httpx.Timeout(1.5, read=2.0),
                               headers=auth_headers(container_name))
@@ -1056,7 +1057,7 @@ async def test_prompt(container_name: str, prompt: str, max_tokens: int = 256) -
         return {"ok": False, "err": err or "no model loaded on this backend"}
     model_id = loaded.split(",")[0].strip()
 
-    url = f"http://{container_name}:{internal_port}/v1/chat/completions"
+    url = f"http://{backend_host(container_name)}:{internal_port}/v1/chat/completions"
     payload = {
         "model": model_id,
         "messages": [{"role": "user", "content": prompt}],

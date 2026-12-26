@@ -15,9 +15,11 @@ import time
 
 import httpx
 import pytest
+from docker.errors import NotFound
 
 from app import db
 from app import router_api as ra
+from app.services import backends as bk
 
 
 @pytest.fixture
@@ -106,15 +108,24 @@ class FakeClient:
                     raise RuntimeError("daemon down")
                 return [c for c in outer._c if all or c.status == "running"]
 
+            def get(self, name):
+                for c in outer._c:
+                    if c.name == name:
+                        return c
+                raise NotFound(name)
+
         self.containers = _Containers()
 
 
 def _docker(monkeypatch, containers=None, raises=False, none=False):
     if none:
         monkeypatch.setattr(ra, "docker_client", lambda: None)
+        monkeypatch.setattr(bk, "_docker_client", lambda: None)
     else:
         cli = FakeClient(containers or [], raises=raises)
         monkeypatch.setattr(ra, "docker_client", lambda: cli)
+        # backend_host resolves container names through the same client.
+        monkeypatch.setattr(bk, "_docker_client", lambda: cli)
 
 
 class TestBackends:

@@ -10,6 +10,7 @@ from .. import strata as strata_engine
 from ..config import settings
 
 from .backends import (_effective_container_names, _extract_ports, auth_headers,
+                      backend_host,
                       discover_llama_containers, engine_for)
 from .dockerbase import _docker_client
 from .gpu import gpu_holders
@@ -59,7 +60,7 @@ def strata_metrics(name: str) -> dict | None:
             _, port = _extract_ports(attrs)
             if port is not None:
                 with httpx.Client(timeout=httpx.Timeout(2.0)) as c:
-                    r = c.get(f"http://{name}:{port}/metrics", headers=auth_headers(name))
+                    r = c.get(f"http://{backend_host(name)}:{port}/metrics", headers=auth_headers(name))
                 if r.status_code == 200:
                     val = r.json()
         except (NotFound, DockerException, httpx.HTTPError, ValueError):
@@ -79,7 +80,7 @@ def strata_model_ids(name: str) -> list[str]:
         if port is None:
             return []
         with httpx.Client(timeout=httpx.Timeout(3.0)) as c:
-            r = c.get(f"http://{name}:{port}/v1/models", headers=auth_headers(name))
+            r = c.get(f"http://{backend_host(name)}:{port}/v1/models", headers=auth_headers(name))
         if r.status_code != 200:
             return []
         return [str(m.get("id")) for m in (r.json() or {}).get("data") or [] if m.get("id")]
@@ -106,7 +107,7 @@ def _strata_control(name: str, path: str, timeout: float) -> tuple[bool, str]:
     _, port = _extract_ports(attrs)
     if port is None:
         return False, f"{name} exposes no API port"
-    url = f"http://{name}:{port}{path}"
+    url = f"http://{backend_host(name)}:{port}{path}"
     try:
         with httpx.Client(timeout=httpx.Timeout(timeout)) as c:
             r = c.post(url, headers={"Content-Type": "application/json", **auth_headers(name)},
@@ -152,7 +153,7 @@ def strata_loaded(name: str) -> bool | None:
         if port is None:
             return None
         with httpx.Client(timeout=httpx.Timeout(3.0)) as c:
-            r = c.get(f"http://{name}:{port}/health")
+            r = c.get(f"http://{backend_host(name)}:{port}/health")
         if r.status_code != 200:
             return None
         return bool((r.json() or {}).get("loaded"))

@@ -61,6 +61,7 @@ from .backends import (  # noqa: F401
     engine_for,
     auth_headers,
     api_key_of,
+    backend_host,
     engine_map,
     last_loaded_ids,
     snapshot_llama_backends,

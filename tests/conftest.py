@@ -30,6 +30,14 @@ def _fresh_router_discovery(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _fresh_backend_host_cache(monkeypatch):
+    """backend_host caches name -> container address for a few seconds. Tests swap containers
+    between calls, so each sees a fresh one unless it is testing the cache itself."""
+    from app.services import backends
+    monkeypatch.setattr(backends, "_backend_hosts", {})
+
+
+@pytest.fixture(autouse=True)
 def _fresh_container_discovery(monkeypatch):
     """Container discovery is reused for a couple of seconds; tests swap the fake docker between
     calls, so each sees a fresh one unless it is testing the reuse itself."""

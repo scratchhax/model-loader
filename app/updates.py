@@ -126,11 +126,11 @@ def _running_report(engine: str, container: str) -> str:
     try:
         with httpx.Client(timeout=httpx.Timeout(3.0)) as c:
             if engine == "strata":
-                from .services import auth_headers
-                v = (c.get(f"http://{container}:8080/metrics", headers=auth_headers(container))
+                from .services import auth_headers, backend_host
+                v = (c.get(f"http://{backend_host(container)}:8080/metrics", headers=auth_headers(container))
                      .json().get("engine") or {}).get("version")
             else:
-                v = c.get(f"http://{container}:8080/health").json().get("version")
+                v = c.get(f"http://{backend_host(container)}:8080/health").json().get("version")
         return str(v or "")
     except (httpx.HTTPError, ValueError, AttributeError):
         return ""
@@ -169,8 +169,8 @@ def _llama_build(c) -> str:
         return ""
     try:
         with httpx.Client(timeout=httpx.Timeout(3.0)) as h:
-            from .services import auth_headers
-            return str(h.get(f"http://{c.name}:{port}/props", headers=auth_headers(c.name))
+            from .services import auth_headers, backend_host
+            return str(h.get(f"http://{backend_host(c.name)}:{port}/props", headers=auth_headers(c.name))
                        .json().get("build_info") or "")
     except (httpx.HTTPError, ValueError, AttributeError):
         return ""
