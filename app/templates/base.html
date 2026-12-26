@@ -157,6 +157,12 @@
          them. In a window 1600px or wider they all fit and the menu never shows. min-w-0 is still load-bearing: a flex item defaults to min-width:auto, and without
          it the nav refuses to shrink below its tabs and pushes the page wider than the window. #}
       {% set active = active_nav | default('') %}
+      {# Downloads in flight, so a queued or running download is visible from any page - the
+         chip counts per render and rides the nav item into the More menu with it. #}
+      {% set dl_n = downloads_in_flight() %}
+      {%- macro dl_chip(n, elem_id="") -%}
+      <span{% if elem_id %} id="{{ elem_id }}"{% endif %} class="nav-dl-badge rounded-full bg-sky-100 dark:bg-sky-950 px-1.5 text-[10px] font-medium leading-4 text-sky-800 dark:text-sky-300" title="{{ n }} download{{ 's' if n != 1 }} in flight">{{ n }}</span>
+      {%- endmacro -%}
       {# v2 folded Strata, models.ini and Containers into this one umbrella: the engines ARE
          the box's story, and the three tabs were three views of it. The nav is eight items
          again; /engines, /engines/llama and /engines/strata all light it up. #}
@@ -176,7 +182,7 @@
             <a href="{{ href }}" data-nav-key="{{ key }}"{% if active == key %} aria-current="page"{% endif %}
                class="shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md
                {% if active == key %}bg-slate-100 dark:bg-slate-800 font-medium text-slate-900 dark:text-slate-100
-               {% else %}text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800{% endif %}">{{ icon(ic, 14) }}{{ label }}</a>
+               {% else %}text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800{% endif %}">{{ icon(ic, 14) }}{{ label }}{% if key == 'downloads' and dl_n %}{{ dl_chip(dl_n, 'nav-dl-badge') }}{% endif %}</a>
           {% endfor %}
         </div>
         <div data-nav-more class="relative shrink-0" style="display: none">
@@ -193,7 +199,7 @@
               <a href="{{ href }}" data-nav-key="{{ key }}" style="display: none"{% if active == key %} aria-current="page"{% endif %}
                  class="flex items-center gap-2 px-3 py-1.5 whitespace-nowrap
                  {% if active == key %}bg-slate-100 dark:bg-slate-800 font-medium text-slate-900 dark:text-slate-100
-                 {% else %}text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800{% endif %}">{{ icon(ic, 14) }}{{ label }}</a>
+                 {% else %}text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800{% endif %}">{{ icon(ic, 14) }}{{ label }}{% if key == 'downloads' and dl_n %}{{ dl_chip(dl_n) }}{% endif %}</a>
             {% endfor %}
           </div>
         </div>

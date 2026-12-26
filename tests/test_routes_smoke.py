@@ -103,6 +103,27 @@ def test_palette_json(web):
     assert isinstance(r.json(), dict)
 
 
+def test_nav_badge_counts_downloads_in_flight(web, monkeypatch):
+    # The chip is computed per render from the in-memory job list: queued or downloading
+    # counts, finished does not. Monkeypatched because the singleton manager carries whatever
+    # earlier tests in the session queued.
+    import re
+    from types import SimpleNamespace
+    from app.downloader import manager
+    monkeypatch.setattr(manager, "snapshot", lambda: [])
+    assert 'id="nav-dl-badge"' not in web.get("/").text
+    monkeypatch.setattr(manager, "snapshot",
+                        lambda: [SimpleNamespace(status="downloading"),
+                                 SimpleNamespace(status="queued"),
+                                 SimpleNamespace(status="done")])
+    html = web.get("/").text
+    assert re.search(r'id="nav-dl-badge"[^>]*>2</span>', html)
+    assert "2 downloads in flight" in html
+    # The More menu renders its own copy of every tab, so the chip is in both; the menu's has
+    # no id (ids must stay unique) but carries the same class.
+    assert html.count('class="nav-dl-badge') == 2
+
+
 def test_classic_dashboard_is_gone(web):
     assert web.get("/classic").status_code == 404
 

@@ -1,8 +1,8 @@
 # Model Loader
 
-A browser UI for managing llama.cpp GGUF models and containers on a personal homelab box. FastAPI + HTMX + Alpine + Tailwind, no build step, one Docker container.
+A browser UI for managing GGUF models, containers and inference engines on a personal homelab box. FastAPI + HTMX + Alpine + Tailwind, no build step, one Docker container.
 
-![The Model Loader overview page in dark mode. Across the top: power at the wall (413 W of a 600 W ceiling) and the hottest device (an NVMe drive at 92 °C), each with a sparkline, over CPU, RAM, swap and disk rings. Then one panel per GPU, here two AI PRO R9700s, each with a utilisation ring, the engine holding it (strata, generating at 44 tok/s), its VRAM split by tenant, and fifteen minutes of compute per tenant against card utilisation. Then the stopped tenants with restore chips and the Engine row that hands the cards between deepseek, llama, maya and strata. Then Now Serving: Strata's Qwen3.8-Flash-Next-GSQ-RCO-abliterated-IQ3_S, reading a prompt, with tok/s out and in, 142.5k tokens of context in use and a 99.9% expert cache hit rate, the context window bar, one row per slot with its own context, and the conversation cache. At the bottom, model and disk counts and the engine update checks for Strata, Maya, llama.cpp and the DeepSeek engine](docs/model_loader.png)
+![The Model Loader overview page in dark mode. Across the top: power at the wall (413 W of a 600 W ceiling) and the hottest device (an NVMe drive at 92 °C), each with a sparkline, over CPU, RAM, swap and disk rings. Then one panel per GPU, here two AI PRO R9700s, each with a utilisation ring, the engine holding it (strata, generating at 44 tok/s), its VRAM split by tenant, and fifteen minutes of compute per tenant against card utilisation. Then the stopped tenants with restore chips and the Engine row that hands the cards between deepseek, llama and strata. Then Now Serving: Strata's Qwen3.8-Flash-Next-GSQ-RCO-abliterated-IQ3_S, reading a prompt, with tok/s out and in, 142.5k tokens of context in use and a 99.9% expert cache hit rate, the context window bar, one row per slot with its own context, and the conversation cache. At the bottom, model and disk counts and the engine update checks](docs/model_loader.png)
 
 ## What it does
 
@@ -11,8 +11,8 @@ A browser UI for managing llama.cpp GGUF models and containers on a personal hom
 - **Autoconfig** — reads a GGUF's metadata + probes your live GPU VRAM, then picks `ctx-size`, `n-gpu-layers`, RoPE extension, cache quant, the prompt-cache budget and reasoning-effort flags that actually fit. Handles single-GPU, multi-GPU (`-sm layer`), hybrid attention+SSM (Qwen 3.5/3.6), sliding-window attention (Gemma), and MoE (GPT-OSS, Qwen3-Coder). For MoE models that overflow VRAM it stops guessing and hands placement to llama.cpp's own `--fit`, which is both safer and measurably faster than the split we used to compute. For a model that ships a vision projector, **vision is a switch**: turn it off and autoconfig stops reserving the projector's VRAM and shows you the context that buys.
 - **Per-slot detail when a model runs `parallel > 1`** — the headline tokens/sec is the machine's, summed over the slots that are generating, and a strip underneath gives each slot its own rate and context. They diverge more than you would expect: two slots decoding 400 tokens each in the same batch held 38.5 and 27.4 tok/s for seven seconds, because speculative decoding gets the draft head accepted far more often on code than on prose. The strip's rows shrink and wrap as the slot count grows, so eight slots still fit beside the sparkline.
 - **Where the VRAM actually went** — every panel that shows VRAM splits it into model weights, context (KV), overhead and compute buffers rather than one number. The compute buffer is the reason: it scales with context rather than with the model, and on a 27B at a 786K pool it is 14.9 GB against 15.6 GB of weights, which is not something to discover by running out. When a model is bigger than the cards, a second bar shows how much of it is in host RAM — **measured, not predicted**. llama.cpp does not report that at any verbosity; it is read from what the driver says the running process holds.
-- **Benchmarking** — a fixed prompt suite run through the live server (first-token latency, draft acceptance, VRAM), and throughput sweeps driven by llama.cpp's own `llama bench`. Charts and stat panels; every response's text is kept so a run can be read, not just measured. Nothing is written back to any config.
-- **Capability badges** — rate a model yourself, out of five, per category (coding, creative writing, reasoning, tool use, vision), from the benchmark run where you just read its output. The models list shows what each model is good at, or says `not rated`.
+- **Reports** — what the box has been doing and what it would have cost: token and request timelines over 24 hours to a year, the same traffic priced against hosted frontier APIs beside the wall energy it cost here, conversations grouped by their opening, and a per-engine/per-model breakdown.
+- **Capability badges** — rate a model yourself, out of five, per category (coding, creative writing, reasoning, tool use, vision), from the models list where you just read its output. The models list shows what each model is good at, or says `not rated`.
 - **Measured throughput, not just predicted** — llama-server already reports prompt speed, generation speed and speculative acceptance for every request it serves. Model Loader reads those back out of the container logs and shows the median in the Autoconfig panel, alongside a comparison of every configuration that model has actually run under.
 - **Live overview** — power at the wall and the hottest device in the box, each with a sparkline drawn against a ceiling you set; then the loaded model with tokens/sec in and out, how much of its context window is in use and how much of that came from cache; then per-card GPU telemetry. Power and temperature thresholds are editable from the page.
 - **Per-backend hardware dashboard** — GPU util, VRAM used/total, temperature, power draw, fan duty and RPM; container CPU% and RSS; log tail with grep filter; one-click restart.
@@ -23,7 +23,7 @@ A browser UI for managing llama.cpp GGUF models and containers on a personal hom
   - **Per-connection and per-model visibility** — pick which models each backend offers, so a CPU backend only serves the small ones it can actually run.
   - **Dead-id detection** — OpenWebUI *renders* its model whitelist rather than intersecting it with what the backend reports, so a deleted or renamed model keeps appearing in the picker and fails with "model not found" only when someone selects it. Model Loader flags those and removes them in one click.
   - **Vision capability sync** — a model can accept images only if its section declares an `mmproj`, but OpenWebUI's default is permissive and it offers the image-upload control on everything. Model Loader derives the flag from the projector's own metadata (`clip.vision.*` vs `clip.audio.*`, since llama.cpp uses the same `--mmproj` slot for audio encoders) and writes it per model.
-- **Prompt library** — saved system prompts with copy-to-clipboard, stored in the app's sqlite.
+
 - **Command palette** (Cmd/Ctrl-K) — jump to any page or model.
 
 ### Downloading
@@ -61,33 +61,15 @@ One card per section, with every option you have set shown as a chip, so the who
 
 `file present` confirms the section resolves to a GGUF on disk. That check follows the section's `model =` path rather than matching its name against a filename, so renaming a section to give a model a short API id does not break the link.
 
-### Benchmarking
-
-![A benchmark run's detail page: stat panels for fastest generation (215.2 tok/s), quickest first token (39 ms) and peak VRAM, above charts of generation speed, time to first token and VRAM headroom for six models across five prompts, and the start of the per-request table](docs/benchmarks.png)
-
-Two engines, because they answer different questions and neither can answer the other's.
-
-The **prompt suite** sends real prompts through the running server and records what happened: time to first token, time until the answer proper begins (on a thinking model those are far apart), generation speed, speculative draft acceptance, and peak VRAM per card. It measures the configuration you actually run.
-
-The **throughput sweep** shells out to llama.cpp's own `llama bench`, which warms up, repeats, reports a standard deviation and measures the model directly rather than the HTTP path. It starts from a `models.ini` section and carries that section's real settings across, rather than measuring llama-bench defaults nobody runs.
-
-The gap between them is the point. On a model running `draft-mtp`, `llama bench` reports 133 tok/s and the server delivers 208 — llama-bench has no speculative decoding, no projector and no server slots, so it cannot see them. Both tables say so rather than letting the two numbers be compared naively.
-
-A run is disruptive: the router holds one model at a time, so benchmarking several means evicting and reloading each in turn while everything else on the box stalls. The confirmation dialog states the cost in terms of your actual selection, a banner appears on every page for the duration (the job outlives the tab that started it), and stopping is safe — results already collected are kept. **Nothing is ever written to `models.ini`.**
-
-Results are raw, one row per request, with cold and contended requests flagged rather than averaged in. Each row also keeps **the text the model actually produced**, collapsed underneath it — the table is about speed, but a run whose output you cannot read is one you have to take on trust.
-
-There is still no "apply these findings" button and nothing is scored automatically. What you do with a run is read it, and optionally rate the model on the strength of it.
-
 ### Rating what a model is good at
 
 Speed is measurable. "Is this any good at prose" is not, so Model Loader does not pretend to measure it.
 
-Every model in a benchmark run gets a rating control beside its results: a category — coding, creative writing, reasoning, tool use, vision — and a score out of five, with an optional note. It lives on the run detail because that is where the model's output is on screen. Rating it from anywhere else would be rating a memory. The run id is stored alongside, so a badge traces back to the evidence that produced it rather than being an opinion from nowhere.
+Every model in the models list carries a rating control in its drawer: a category — coding, creative writing, reasoning, tool use, vision — and a score out of five, with an optional note. It lives there because that is where you read a model's output and decide what it is for; rating it from anywhere else would be rating a memory.
 
-The models list shows the result in its **good at** column, or **not rated** — spelled out rather than left blank, because a cell that vanishes when empty makes "never judged" and "judged and poor" look identical. The editor is in the row's drawer, so an opinion formed a week after the benchmark still has somewhere to go.
+The models list shows the result in its **good at** column, or **not rated** — spelled out rather than left blank, because a cell that vanishes when empty makes "never judged" and "judged and poor" look identical. The editor is in the row's drawer, so an opinion formed a week after reading the output still has somewhere to go.
 
-This is deliberately manual, and an automated version was built as far as the schema before being deleted. The public coding benchmarks (HumanEval, MBPP) sit in nearly every model's training data, so their scores compress into a band that barely separates one local model from another; creative writing has no execution oracle at all, so an automated score there is one LLM judging another — circular when the judge is weaker than the subject, biased when it is the same family. Four responses read by the person who has to live with the answer is better evidence, and it costs no GPU time.
+This is deliberately manual, and an automated version was built as far as the schema before being deleted. The public coding benchmarks (HumanEval, MBPP) sit in nearly every model's training data, so their scores compress into a band that barely separates one local model from another; creative writing has no execution oracle at all, so an automated score there is one LLM judging another — circular when the judge is weaker than the subject, biased when it is the same family. A response read by the person who has to live with the answer is better evidence, and it costs no GPU time.
 
 ### Routing models to backends
 
@@ -129,8 +111,8 @@ Everything the pages show is also served as read-only JSON under **`/api/v1`**, 
 
 - **`/api/v1/status`**: the whole Overview in one call: the loaded model and its throughput, every card and who is on it, power, heat, RAM, disks and the engine switch.
 - **`/api/v1/series`**: the histories behind the sparklines as raw `[timestamp, value]` pairs: tok/s and context per backend, compute per card and tenant, power, load and RAM.
-- **`/api/v1/router?range=7d`**: the Router tab's totals, activity buckets, conversations and recent requests.
-- `/containers`, `/downloads`, `/models`, `/benchmarks`, `/updates` and `/maya`: those pages' figures.
+- **`/api/v1/router?range=7d`**: the Reports page's totals, activity buckets, conversations and recent requests.
+- `/api/v1/containers`, `/api/v1/downloads`, `/api/v1/models`, `/api/v1/updates` and `/api/v1/engines/switch`: those pages' figures.
 
 Each endpoint is built from the same code its page renders from, so the two cannot disagree, and nothing is probed that the page would not probe: polling `/status` costs what an open Overview tab costs. Pre-drawn chart shapes are left out (the numbers behind them are in `/series`), and so is anything that could carry a secret, such as Open WebUI's connection list or a download's URL. Calling it changes nothing on the box.
 
@@ -220,11 +202,11 @@ A minimal, working service:
 
 `--models-max 1` keeps one model resident at a time, which is usually what you want on a single box — llama-server swaps on demand. Raise it if you have VRAM to hold several.
 
-If you don't have a compose file yet, the **Containers** page has ready-made service blocks for CUDA, ROCm, Vulkan and CPU that you can copy after installing.
+If you don't have a compose file yet, the **Engines** page has ready-made service blocks for CUDA, ROCm, Vulkan and CPU that you can copy after installing.
 
 ![The Add another backend panel: a warning that inference flags on the container command line override models.ini, above tabs for NVIDIA CUDA, AMD ROCm, CPU only and Vulkan, each with a copyable compose service block](docs/add_a_backend.png)
 
-The panel repeats the warning above, because it is the mistake that costs the most time: flags like `-ngl`, `-fa`, `-ctk`, `-np` and `-sm` on the container command line **override** `models.ini` rather than acting as defaults, and a preset that disagrees is silently discarded. Keep the command to `--models-preset`, `--host`, `--port` and `--models-max`, and set everything per-model in the config form.
+The panel repeats the warning above, because it is the mistake that costs the most time: flags like `-ngl`, `-fa`, `-ctk`, `-np` and `-sm` on the container command line **override** `models.ini` rather than acting as defaults, and a preset that disagrees is silently discarded. Keep the command to `--models-preset`, `--host`, `--port` and `--models-max`, and set everything per-model in the section form on the engines page.
 
 ### A second engine beside llama.cpp
 
@@ -306,12 +288,12 @@ second half a change needs a recreate and a plain restart silently keeps the old
 
 ### One endpoint for every engine: the router
 
-![The Router tab: the endpoint to point clients at, then one row per engine (strata, llama, maya, deepseek) saying how that engine picks its model, with its default, a backend pin where there is a choice of server, and an auto-switch toggle. Below that, which backends are reachable right now, a recording switch, a time range picker, totals for requests, failures, prompt tokens, tokens reused from cache, output tokens and average time to first token, hourly charts of tokens and requests, and the conversations table](docs/router.png)
+![The Router tab: the endpoint to point clients at, then one row per engine (strata, llama, deepseek) saying how that engine picks its model, with its default, a backend pin where there is a choice of server, and an auto-switch toggle, plus which backends are reachable right now and a recording switch. The statistics that used to live here — totals, charts, conversations — are on the Reports page](docs/router.png)
 
 Clients bind to model ids, and on a box where engines take turns on the cards the ids are not
 stable: switching from llama.cpp to Strata changes every usable id at once. So Model Loader
 runs a second process, an OpenAI-compatible router on port `8086`, where **the engine name is a
-model id**. Ask for `strata`, `llama`, `maya` or `deepseek` and you get whatever that engine is
+model id**. Ask for `strata`, `llama` or `deepseek` and you get whatever that engine is
 serving now; a saved Open WebUI workspace model or IDE config keeps working across a switch.
 Real ids are listed and served too, for when you mean one specific model.
 
@@ -324,8 +306,8 @@ Real ids are listed and served too, for when you mean one specific model.
   wrong.
 - **Which model.** Per engine, and it means different things. llama.cpp loads on demand, so its
   default is simply what the `llama` alias loads next. Strata cannot load on demand, so its
-  choice is one of the installed packs and applies at its next start. Maya and DeepSeek
-  serve the one model their container was set up with.
+  choice is one of the installed packs and applies at its next start. DeepSeek serves the one
+  model its container was set up with.
 - **Auto-switch, off by default, per engine.** With it on, asking for an engine that is not
   holding the cards hands them over, through the same switch the Engine row uses. It refuses,
   and says which rule stopped it, while another engine has a request in flight, while a switch
@@ -342,8 +324,8 @@ Real ids are listed and served too, for when you mean one specific model.
   from cache, tokens out, time to first token, total time and status, including the failures a
   log never shows. The OpenAI protocol has no conversation id, so requests are grouped by a hash
   of the conversation's opening, which every turn resends verbatim. Detail is kept for 14 days,
-  then hourly rollups to 90 and daily to 365, and the tab says what it is actually holding.
-  Recording can be switched off.
+  then hourly rollups to 90 and daily to 365, and the Reports page says what it is actually
+  holding. Recording can be switched off.
 
 The router has no authentication of its own, the same as the UI; keep port `8086` on the LAN.
 See [Install](#install) for running it.
@@ -421,10 +403,9 @@ half restarts the container instead of leaving it up and broken. Then point clie
 3. **Search** (`/search`) — search HuggingFace, expand any repo, click Download on the GGUF file(s) you want. If the repo has a matching `*mmproj*.gguf` (vision projector), it's auto-queued into the same subdirectory.
 4. **Downloads** (`/downloads`) — live progress, per-stream speed, SHA-256 verification. Cancel, retry, or clear finished; raise streams per file or files at once if your connection can take it.
 5. **Models** (`/models`) — everything you've downloaded. Click a model to open its detail page (metadata, quant, size, chat template, README).
-6. **Config** (`/config`) — one section per model in `models.ini`. For a new model, click **Autoconfig**; it fills in every field based on live hardware probe + GGUF metadata. Review the diff before saving: Fill also *clears* the keys Autoconfig wants unset, so a hand-tuned value inside its domain will go. Anything outside that domain is untouched.
-7. **Benchmark** (`/benchmark`) — pick a backend, some models and some prompts. A run evicts and reloads each model in turn, so expect the box to stall for the duration. Afterwards, read each response and rate the model on what you see.
-8. **Router** (`/router`): if you run the router, point clients at `http://<host>:8086/v1` and ask for an engine name. Turn on auto-switch for the engines you want a client's model picker to be able to wake.
-9. **Containers** (`/containers`) — restart, view logs (with grep filter), see OpenWebUI drift and one-click reconcile. If a model's load fails, the card names it and **Diagnose** reads that model's log and names the likely cause with a fix.
+6. **Engines → llama.cpp** (`/engines/llama`) — one section per model in `models.ini`. For a new model, click **Autoconfig**; it fills in every field based on live hardware probe + GGUF metadata. Review the diff before saving: Fill also *clears* the keys Autoconfig wants unset, so a hand-tuned value inside its domain will go. Anything outside that domain is untouched.
+7. **Router** (`/router`): if you run the router, point clients at `http://<host>:8086/v1` and ask for an engine name. Turn on auto-switch for the engines you want a client's model picker to be able to wake. The statistics live on **Reports** (`/reports`).
+8. **Engines** (`/engines`) — restart, view logs (with grep filter), see OpenWebUI drift and one-click reconcile. If a model's load fails, the card names it and **Diagnose** reads that model's log and names the likely cause with a fix.
 
 ## Configuration (environment variables)
 
@@ -434,7 +415,7 @@ All optional. Defaults in `app/config.py`.
 |---|---|---|
 | `MODELS_DIR` | `/models` | Where GGUFs live (inside the container). Bind-mount your host models dir here. |
 | `MODELS_INI_PATH` | `/models/models.ini` | Path to the llama-server preset file. |
-| `DATA_DIR` | `/data` | Sqlite state — HF token, prompts, avatar cache, download history. |
+| `DATA_DIR` | `/data` | Sqlite state — HF token, avatar cache, download history, the router's request log. |
 | `LLAMA_CONTAINERS` | *(empty)* | Comma-separated whitelist. Empty = auto-discover any `ghcr.io/ggml-org/llama.cpp:*` container. |
 | `GPU_VRAM` | *(empty)* | Per-container VRAM overrides, e.g. `llama-7900xt:20,llama-5070:12`. Auto-probes via `nvidia-smi` / `rocm-smi` if unset. Useful when the reported total is wrong (some AMD stacks under-report). |
 | `HOST_RAM_RESERVE_GB` | `32` | RAM held back for the OS and everything else before deciding whether a model fits in system memory. Raise it on a busy host. |
@@ -456,7 +437,7 @@ See `docs/AUTOCONFIG.md` for the math and the empirical calibration.
 
 Model Loader's own state is two files, both small:
 
-1. **`./model_loader_data/model_loader.db`** — HF token, saved prompts, download history, avatar cache.
+1. **`./model_loader_data/model_loader.db`** — HF token, download history, avatar cache, the router's request log and its rollups, capability badges.
 2. **`./models/models.ini`** — the llama-server preset file. Model Loader already keeps 10 rolling copies beside it as `models.ini.bak-*` on every write.
 
 Back those up however you back up anything else. Two things worth knowing if you roll your own:
@@ -482,6 +463,8 @@ FastAPI (app/main.py) ──── Jinja2 templates (app/templates/)
    │
    ├── app/routers/     one APIRouter module per nav section (included by main.py)
    ├── app/router_api.py  the :8086 inference router (a second FastAPI app, same image)
+   ├── app/reports.py     the Reports page's arithmetic: windows, history queries, chart
+   │                      geometry, per-engine/per-model breakdowns (pure logic over sqlite)
    ├── app/narrate.py     status lines streamed while a switch brings an engine up
    ├── app/engine_registry.py  every engine declared once: readiness, parking, colours
    ├── app/web.py       shared Jinja env + toast/chip response builders
@@ -494,15 +477,14 @@ FastAPI (app/main.py) ──── Jinja2 templates (app/templates/)
    ├── app/gguf_meta.py   hand-rolled GGUF v3 metadata reader
    ├── app/downloader.py  range download engine, SHA-256 check, sqlite job history
    ├── app/ini.py         models.ini schema + parser + atomic writes
-   ├── app/bench.py       benchmark harness + llama-bench driver
    ├── app/telemetry.py   per-request timings scraped from llama-server logs
-   ├── app/db.py          sqlite prefs, download history, benchmark results, badges
+   ├── app/db.py          sqlite prefs, download history, router request log, badges
    ├── app/config.py      pydantic-settings for env vars
    ├── app/utils.py       size formatting, shard/stem parsing
    └── app/migrate_layout.py  one-shot flat → per-model-subdir migration
 ```
 
-No frontend build step. No JS bundler. Everything ships from CDN or Jinja. Total footprint: ~25,000 lines of Python across 64 modules, 49 templates.
+No frontend build step. No JS bundler. Everything ships from CDN or Jinja. Total footprint: ~24,800 lines of Python across 63 modules, 46 templates.
 
 ## License
 
