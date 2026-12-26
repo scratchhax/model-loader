@@ -140,7 +140,7 @@ THE MACHINE draws a wire only where a counter exists. What each one actually rea
 | Wire | Counter | Directional? |
 | --- | --- | --- |
 | storage ⇄ RAM | `/proc/diskstats` sectors read/written per unit | yes — two wires, read green and write purple, each pulsing at its own traffic |
-| NIC ⇄ CPU | `<host sysfs>/class/net/<nic>/statistics/{rx,tx}_bytes` | yes — rx in, tx out, both sky; the card names the negotiated speed so an idle cable and an unplugged one are distinguishable |
+| NIC ⇄ CPU | `<host sysfs>/class/net/<nic>/statistics/{rx,tx}_bytes` | yes — rx green, tx purple like the storage wires; the card names the negotiated speed so an idle cable and an unplugged one are distinguishable |
 | RAM → CPU | nothing | the memory bus is not counted anywhere. The wire pulses at **CPU load**, which is as close as `/proc` gets |
 | RAM → GPU | nothing | no vendor tool counts PCIe bytes. The wire pulses at **GPU compute utilisation** |
 

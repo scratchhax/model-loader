@@ -689,10 +689,11 @@ async def machine_data() -> dict:
 _RD = "text-emerald-600 dark:text-emerald-400"
 _WT = "text-violet-600 dark:text-violet-400"
 _LO = "text-amber-600 dark:text-amber-400"
-# The NIC's two directions share the sky of the PCIe fabric they travel on, so the words are
-# sky too - which one is which is said by "in"/"out" and by which way the dots run.
-_RX = "text-sky-600 dark:text-sky-400"
-_TX = "text-sky-700 dark:text-sky-300"
+# The NIC's two directions are a read and a write like every other pair on the box: green is
+# bytes arriving, purple is bytes leaving, same tokens as storage and RAM so one glance at a
+# colour means one thing wherever it appears. Sky is left to the PCIe wire alone, because that
+# one names a fabric rather than a direction - and no counter on this stack says which way
+# anything crossed it.
 _SK = "text-sky-600 dark:text-sky-400"
 
 
@@ -779,8 +780,8 @@ def _machine_payload(llm: dict[str, dict], strip: dict | None = None) -> dict:
                 "sub": "".join(
                     f'<span class="block" title="{u["name"]}: in / out MB/s, drops/s">'
                     f'<span class="font-semibold text-slate-600 dark:text-slate-300">{u["name"]}</span> '
-                    f'<span class="{_RX}">{u["rx_mbps"]:.1f}</span>/'
-                    f'<span class="{_TX}">{u["tx_mbps"]:.1f}</span> MB/s'
+                    f'<span class="{_RD}">{u["rx_mbps"]:.1f}</span>/'
+                    f'<span class="{_WT}">{u["tx_mbps"]:.1f}</span> MB/s'
                     # :g not .1f: a gigabit link says "1 Gb/s", and the line has to fit beside
                     # the interface's name without wrapping onto a second row.
                     + (f' · {u["speed_mbps"] / 1000:g} Gb/s' if u["speed_mbps"] >= 100
@@ -822,9 +823,10 @@ def _machine_edges(units: list[dict], nics: list[dict] | None = None) -> list[di
     so a word placed on its own wire prints over the neighbouring cable's word. drawEdges clamps
     every lane to what both cards can receive, which is why these numbers are free to be generous.
 
-    The NIC's cables are the same construction between it and the CPU - rx (into the box) first,
-    tx after it - stroked sky, the colour of the PCIe fabric the NIC sits on exactly as the GPU
-    does; direction there is carried by which way the dots travel and by the word, not by hue.
+    The NIC's cables are the same construction between it and the CPU, and the same colours: rx
+    green like a read, tx purple like a write. A NIC really does have a read and a write - bytes
+    in and bytes out, each counted on its own - so inventing a separate hue for it would teach
+    one meaning to two colours and one colour to two meanings.
     kind says which node's fan a cable belongs to, because the markup draws one loop per fan."""
     def lanes(i: int) -> tuple[int, int, int]:
         inner = 12 + 32 * (i // 2)      # this cable's near lane; further cables stack outward...
@@ -849,13 +851,13 @@ def _machine_edges(units: list[dict], nics: list[dict] | None = None) -> list[di
         rx_off, tx_off, mid = lanes(i)
         nic = n["name"]
         edges.append({"a": "net", "b": "cpu", "id": f"e-net-rx{i}", "off": rx_off, "kind": "net",
-                      "loff": mid, "color": "#38bdf8", "rate": f"rx:{nic}", "wl": f"wl-nx{i}",
+                      "loff": mid, "color": "#34d399", "rate": f"rx:{nic}", "wl": f"wl-nx{i}",
                       # A NIC's pair usually runs between cards that nearly touch, so its word
                       # sits at the middle of the visible run rather than near one end; several
                       # NICs still stagger so their words never share a pixel.
                       "label": f"{nic} rx/tx", "lp": round(min(0.9, 0.5 + 0.2 * i), 2)})
         edges.append({"a": "cpu", "b": "net", "id": f"e-net-tx{i}", "off": tx_off, "kind": "net",
-                      "color": "#38bdf8", "rate": f"tx:{nic}", "wl": "",
+                      "color": "#a78bfa", "rate": f"tx:{nic}", "wl": "",
                       "label": f"{nic} rx/tx"})
     edges.append({"a": "ram", "b": "cpu", "id": "e-ram-cpu", "off": 0, "kind": "bus",
                   "color": "#fbbf24", "rate": "cpu"})

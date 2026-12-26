@@ -27,8 +27,10 @@
 
   The colours are one vocabulary: a READ is green and a WRITE is purple, on the wires that
   carry them and in the words on the cards (the disk node's read/write, RAM's page-cache
-  read/write); the memory bus to CPU is amber, and sky is the host's I/O fabric - PCIe to the
-  GPU and the NIC's cables into the CPU, which sit on that same fabric. A dot's colour and the
+  read/write) AND on the network cable, where inbound is green and outbound is purple - a NIC
+  has a real read and a real write, each counted separately, so it gets the same two colours for
+  the same two meanings; the memory bus to CPU is amber and the PCIe wire to the GPU sky, which
+  name a fabric rather than a direction. A dot's colour and the
   label it describes are always the same colour.
 
   The units are MOVEABLE: grab one and drag, the wires follow (every path is recomputed
@@ -87,11 +89,12 @@
       <path id="e-disk-w{{ loop.index0 }}" class="machine-edge" style="stroke: rgb(139 92 246 / .55);" d="M 34,{{ 48 if above else 62 }} L 10,{{ 48 if above else 62 }}"/>
       {% endfor %}
       {% for e in edges if e.kind == "net" and e.wl %}
-      {# Same bundling between the NIC and the CPU: rx inside tx, both sky - the PCIe fabric
-         the NIC sits on as much as the GPU does - left-to-right when the pair stacks. #}
+      {# The NIC's pair is bundled and coloured exactly like a storage cable: rx (bytes in) green
+         and nearer the centre line, tx (bytes out) purple after it, left-to-right when the pair
+         stacks - one vocabulary for one meaning, wherever bytes move. #}
       {% set left = loop.index0 % 2 == 0 %}
-      <path id="e-net-rx{{ loop.index0 }}" class="machine-edge" style="stroke: rgb(14 165 233 / .5);" d="M {{ 44 if left else 56 }},76 L {{ 44 if left else 56 }},30"/>
-      <path id="e-net-tx{{ loop.index0 }}" class="machine-edge" style="stroke: rgb(14 165 233 / .5);" d="M {{ 48 if left else 60 }},76 L {{ 48 if left else 60 }},30"/>
+      <path id="e-net-rx{{ loop.index0 }}" class="machine-edge" style="stroke: rgb(16 185 129 / .55);" d="M {{ 44 if left else 56 }},76 L {{ 44 if left else 56 }},30"/>
+      <path id="e-net-tx{{ loop.index0 }}" class="machine-edge" style="stroke: rgb(139 92 246 / .55);" d="M {{ 48 if left else 60 }},76 L {{ 48 if left else 60 }},30"/>
       {% endfor %}
       <path id="e-ram-cpu"  class="machine-edge" style="stroke: rgb(245 158 11 / .5);" d="M 34,52 L 52,30"/>
       <path id="e-ram-gpu"  class="machine-edge" style="stroke: rgb(14 165 233 / .5);" d="M 34,52 L 80,58"/>
@@ -111,7 +114,7 @@
       {% endfor %}
       {% for e in edges if e.kind == "net" and e.wl %}
       <div id="wl-nx{{ loop.index0 }}"
-           class="absolute -translate-x-1/2 -translate-y-1/2 rounded-full bg-slate-50 px-1.5 text-[9px] font-semibold whitespace-nowrap tabular-nums text-sky-700 dark:bg-slate-950 dark:text-sky-300">{{ e.rate[3:] }} <span class="text-sky-600 dark:text-sky-400">in</span>/<span class="text-sky-600 dark:text-sky-400">out</span></div>
+           class="absolute -translate-x-1/2 -translate-y-1/2 rounded-full bg-slate-50 px-1.5 text-[9px] font-semibold whitespace-nowrap tabular-nums text-slate-600 dark:bg-slate-950 dark:text-slate-300">{{ e.rate[3:] }} <span class="text-emerald-600 dark:text-emerald-400">in</span>/<span class="text-violet-600 dark:text-violet-400">out</span></div>
       {% endfor %}
     </div>
 

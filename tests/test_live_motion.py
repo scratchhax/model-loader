@@ -108,9 +108,12 @@ class TestMachine:
                 '<span class="text-violet-600 dark:text-violet-400">w</span></div>') in html
         assert "rates[e.rate]" in html and "e.wlEl.style.left" in html
         # The fifth node and its cables are in the fragment, not just in the payload: the NIC's
-        # pair is sky like the PCIe fabric it sits on, it labels itself once between its wires,
-        # and the poll patches its numbers and beats its glow at rates.net.
+        # cable is green in and purple out like every other byte counter on the box, it labels
+        # itself once between its wires, and the poll patches its numbers and beats its glow at
+        # rates.net.
         assert 'id="machine-unit-net"' in html and 'id="wl-nx0"' in html
+        assert ('>enp9s0 <span class="text-emerald-600 dark:text-emerald-400">in</span>/'
+                '<span class="text-violet-600 dark:text-violet-400">out</span></div>') in html
         assert 'var UNITS = ["disk", "ram", "cpu", "gpu", "net"];' in html
         assert 'rich("machine-net-sub", d.net && d.net.sub);' in html
         assert 'beat("machine-node-net", rates.net' in html
