@@ -771,30 +771,40 @@ def _machine_edges(units: list[dict]) -> list[dict]:
     """The wire table the browser's pulse loop runs on: one read/write PAIR per storage
     unit out of the single storage box into RAM, plus the memory bus and PCIe.
 
-    off is PIXELS, applied perpendicular to the line in true pixel space (drawEdges
-    converts through the stage rect - viewBox units are anisotropic, 1% width by 1% height,
-    and an offset taken there was forty pixels on a vertical wire). The wires are bundled
-    as CABLES: each unit's read AND write run down the SAME side of the centre line - one
-    array above, the next below - with the read inner and its write further out, so "this
-    ribbon is md0's cable" reads at a glance instead of every array's two lines crossing the
-    middle on their own. The write runs ram->disk, and a reversed edge flips the perpendicular,
-    so its magnitude carries the OPPOSITE sign to land on the same physical side. drawEdges
-    then clamps every lane to what both cards can receive, which is why these numbers are
-    free to be generous. Each cable carries ONE label, sitting BETWEEN its two wires (loff)
-    and at its own point along the bus (lp): a pill is sixty-odd pixels wide while lanes are a
-    couple of dozen pixels apart, so a word placed on its own wire prints over the neighbour
-    cable's word. The write needs no label of its own - the pair's name covers both lines."""
+    off is PIXELS along a CANONICAL perpendicular that drawEdges derives once per wire and
+    points DOWN when the fan stacks vertically (cards side by side) or RIGHT when it stacks
+    horizontally (cards stacked) - i.e. along reading order. It is applied in true pixel space
+    (the viewBox is anisotropic, 1% width by 1% height, and an offset taken there was forty
+    pixels on a vertical wire). Because the axis no longer comes from an edge's travel
+    direction, a positive off means the same physical direction for a read and its write, for
+    every arrangement: reversed wires no longer flip their sign, and dragging storage to the
+    other side of RAM no longer turns the fan upside down.
+
+    The wires are bundled as CABLES: each unit's read AND write run down one side of the
+    centre line - one array before it, the next after it - with each cable's READ FIRST in
+    reading order, so the fan scans md0 read, md0 write, md1 read, md1 write top-to-bottom
+    (or left-to-right when the two cards are stacked). Mirroring the cables, which is what
+    this did first, reversed the internal order of whichever cable was mirrored: write, read,
+    read, write. Each cable's ONE label sits BETWEEN its two wires (loff) and at its own point
+    along the bus (lp): a pill is sixty-odd pixels wide while lanes are a couple of dozen
+    pixels apart, so a word placed on its own wire prints over the neighbouring cable's word.
+    drawEdges clamps every lane to what both cards can receive, which is why these numbers are
+    free to be generous."""
     edges = []
     for i, u in enumerate(units):
-        sign = -1 if i % 2 == 0 else 1          # this array's cable: one side of the bus
-        base = 16 + 18 * (i // 2)               # and its lane moves out as arrays pile up
+        inner = 12 + 32 * (i // 2)      # this cable's near lane; further arrays stack out...
+        outer = inner + 16              # ...one pair of lines per array, read then write
+        if i % 2 == 0:                  # even arrays run before the centre line...
+            r_off, w_off, mid = -outer, -inner, -(inner + 8)
+        else:                           # odd arrays after it, reads first either way
+            r_off, w_off, mid = inner, outer, inner + 8
         name = u["name"]
-        edges.append({"a": "disk", "b": "ram", "id": f"e-disk-r{i}", "off": sign * base,
-                      "loff": sign * (base + 12),       # the name sits between its two wires
+        edges.append({"a": "disk", "b": "ram", "id": f"e-disk-r{i}", "off": r_off,
+                      "loff": mid,                          # the name sits between its wires
                       "color": "#34d399", "rate": f"r:{name}", "wl": f"wl-r{i}",
                       "label": f"{name} read/write", "lp": round(min(0.9, 0.3 + 0.2 * i), 2)})
         edges.append({"a": "ram", "b": "disk", "id": f"e-disk-w{i}",
-                      "off": -sign * (base + 24),       # and its write runs outside the read
+                      "off": w_off,                         # the write follows its read
                       "color": "#a78bfa", "rate": f"w:{name}", "wl": "",
                       "label": f"{name} read/write"})
     edges.append({"a": "ram", "b": "cpu", "id": "e-ram-cpu", "off": 0,

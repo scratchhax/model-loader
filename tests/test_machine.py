@@ -285,51 +285,51 @@ class TestMachinePayload:
             ("e-disk-r0", "r:nvme0n1"), ("e-disk-w0", "w:nvme0n1"),
             ("e-ram-cpu", "cpu"), ("e-ram-gpu", "gpu")]
 
-    def test_each_unit_is_one_cable_on_its_own_side_of_the_bus(self):
-        # Bundled like real cables: an array's read AND write run down the SAME side of the
-        # line between the cards - md0 above, md1 below - with the read inner and its write
-        # further out. The off is applied along an edge's TRAVEL direction, so a reversed
-        # edge flips it: the write (ram->disk) carries the opposite SIGN to the read (disk->
-        # ram) to land on the same physical side. Opposite sides per pair - the old shape -
-        # split every array's two lines across the bus, which is why "which line is md0's"
-        # could not be answered at a glance.
+    def test_each_unit_is_one_cable_that_scans_read_then_write(self):
+        # Bundled like real cables AND in the order they read: an array's read and write run
+        # down ONE side of the line between the cards - even arrays before it, odd after it -
+        # with the READ FIRST, so the fan scans md0 read, md0 write, md1 read, md1 write
+        # top-to-bottom (or left-to-right when storage sits above RAM). Mirroring each cable
+        # across the line, which is what this did, reversed whichever cable was mirrored into
+        # write-then-read; splitting reads and writes into opposite halves lost "which line is
+        # md0's" altogether.
+        #
+        # off is PIXELS along drawEdges' CANONICAL normal - down when the fan stacks vertically,
+        # right when it stacks horizontally - so it is a physical coordinate that reading order
+        # sorts by: reversed travel (every write runs ram->disk) no longer flips a wire to the
+        # other side.
         units = [{"name": "md0", "read_mbps": 0.0, "write_mbps": 0.0, "iops": 0.0},
                  {"name": "md1", "read_mbps": 0.0, "write_mbps": 0.0, "iops": 0.0}]
         edges = overview._machine_edges(units)
         by_rate = {e["rate"]: e for e in edges}
 
-        def side(edge):
-            """Which physical side of the centre line a wire runs on, whatever way its
-            travel is pointed."""
-            return edge["off"] if edge["a"] == "disk" else -edge["off"]
-
-        # off is PIXELS applied perpendicular in true pixel space (drawEdges converts
-        # through the stage rect and then clamps each lane to what both cards can receive).
-        assert by_rate["r:md0"]["off"] == -16 and by_rate["w:md0"]["off"] == 40
-        assert by_rate["r:md1"]["off"] == 16 and by_rate["w:md1"]["off"] == -40
-        # One cable per unit: both of its wires on one side, the read inner of the write...
-        assert side(by_rate["r:md0"]) < 0 and side(by_rate["w:md0"]) < 0
-        assert side(by_rate["r:md1"]) > 0 and side(by_rate["w:md1"]) > 0
-        assert abs(by_rate["r:md0"]["off"]) < abs(by_rate["w:md0"]["off"])
-        assert abs(by_rate["r:md1"]["off"]) < abs(by_rate["w:md1"]["off"])
-        # ...the two cables mirror each other across the line, and a third array moves to an
-        # OUTER lane rather than landing on top of the first two.
-        assert side(by_rate["r:md0"]) == -side(by_rate["r:md1"])
+        # Lanes: each cable's wires 12 px and 28 px from the centre line, a further array
+        # stacking outward by another 32. drawEdges clamps them to what both cards can take.
+        assert by_rate["r:md0"]["off"] == -28 and by_rate["w:md0"]["off"] == -12
+        assert by_rate["r:md1"]["off"] == 12 and by_rate["w:md1"]["off"] == 28
+        # One cable per unit: both of its wires on the same side of the bus...
+        assert by_rate["r:md0"]["off"] < 0 and by_rate["w:md0"]["off"] < 0
+        assert by_rate["r:md1"]["off"] > 0 and by_rate["w:md1"]["off"] > 0
+        # ...and every cable reads read-then-write in the SAME direction, the whole point of
+        # the canonical normal: sorting the fan by off gives it its reading order.
+        for name in ("md0", "md1"):
+            assert by_rate[f"r:{name}"]["off"] < by_rate[f"w:{name}"]["off"]
+        # A third array moves to an OUTER lane rather than landing on the first two, and keeps
+        # the same reading order.
         units.append({"name": "md2", "read_mbps": 0.0, "write_mbps": 0.0, "iops": 0.0})
         third = {e["rate"]: e for e in overview._machine_edges(units)}
-        assert side(third["r:md2"]) < 0
-        assert abs(side(third["r:md2"])) > abs(side(by_rate["r:md0"]))
+        assert third["r:md2"]["off"] == -60 and third["w:md2"]["off"] == -44
+        assert third["r:md2"]["off"] < by_rate["r:md0"]["off"]
+        assert third["r:md2"]["off"] < third["w:md2"]["off"]
         assert [e["id"] for e in edges[:4]] == ["e-disk-r0", "e-disk-w0",
                                                 "e-disk-r1", "e-disk-w1"]
-        # ONE label per cable, and it sits BETWEEN its two wires (loff lands outside both of
-        # them on the same side): a pill is sixty-odd pixels wide while a cable's lanes are a
-        # couple of dozen pixels apart, so two words inside one cable print over each other -
-        # or over the neighbouring cable's word.
+        # ONE label per cable, sitting BETWEEN its two wires: a pill is sixty-odd pixels wide
+        # while one cable's lanes are sixteen apart, so a word placed on a wire prints over the
+        # neighbouring cable's word - and the write needs no word of its own.
         assert by_rate["w:md0"]["wl"] == "" and by_rate["r:md0"]["wl"] == "wl-r0"
         for name in ("md0", "md1"):
-            read = by_rate[f"r:{name}"]
-            assert (read["loff"] > 0) == (read["off"] > 0)      # same side as its own cable...
-            assert abs(read["off"]) < abs(read["loff"]) < abs(by_rate[f"w:{name}"]["off"])
+            read, write = by_rate[f"r:{name}"], by_rate[f"w:{name}"]
+            assert read["off"] < read["loff"] < write["off"]
         # Each cable's word sits at its own point along the bus, so parallel cables between the
         # same two cards never stack their words on one pixel.
         assert [(e["lp"], e["wl"]) for e in edges[:4] if e["wl"]] == [(0.3, "wl-r0"),

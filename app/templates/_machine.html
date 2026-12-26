@@ -73,10 +73,10 @@
          the memory bus amber, PCIe sky - so a wire says what it is even with no pulses on it. #}
       {% for e in edges if e.rate.startswith("r:") %}
       {# The first-paint fallback mirrors the real bundling: one cable per array, even arrays
-         above the centre line and odd below, each cable's write outside its read. #}
-      {% set par = 1 if loop.index0 % 2 == 0 else -1 %}
-      <path id="e-disk-r{{ loop.index0 }}" class="machine-edge" style="stroke: rgb(16 185 129 / .55);" d="M 10,{{ 52 - 6 * par }} L 34,{{ 52 - 6 * par }}"/>
-      <path id="e-disk-w{{ loop.index0 }}" class="machine-edge" style="stroke: rgb(139 92 246 / .55);" d="M 34,{{ 52 - 15 * par }} L 10,{{ 52 - 15 * par }}"/>
+         above the centre line and odd below, every cable's read BEFORE its write. #}
+      {% set above = loop.index0 % 2 == 0 %}
+      <path id="e-disk-r{{ loop.index0 }}" class="machine-edge" style="stroke: rgb(16 185 129 / .55);" d="M 10,{{ 42 if above else 56 }} L 34,{{ 42 if above else 56 }}"/>
+      <path id="e-disk-w{{ loop.index0 }}" class="machine-edge" style="stroke: rgb(139 92 246 / .55);" d="M 34,{{ 48 if above else 62 }} L 10,{{ 48 if above else 62 }}"/>
       {% endfor %}
       <path id="e-ram-cpu"  class="machine-edge" style="stroke: rgb(245 158 11 / .5);" d="M 34,52 L 52,30"/>
       <path id="e-ram-gpu"  class="machine-edge" style="stroke: rgb(14 165 233 / .5);" d="M 34,52 L 80,58"/>
@@ -398,6 +398,16 @@
           var dx = (q.x - p.x) / 100 * s.width, dy = (q.y - p.y) / 100 * s.height;
           var n = Math.sqrt(dx * dx + dy * dy) || 1;
           var nx = -dy / n, ny = dx / n;                    // unit normal, in pixels
+          // Then CANONICALISED: the normal derived from travel points one way for a wire going
+          // storage->RAM and the other for its reversed partner, so an offset meant different
+          // physical things to the read and the write of one cable, and dragging storage across
+          // RAM turned the whole fan upside down. Reading order decides the direction instead:
+          // DOWN when the fan stacks vertically (cards side by side, however tilted) and RIGHT
+          // when it stacks horizontally (cards stacked). An off then means the same physical
+          // direction to a read and its write in every arrangement, and the fan always scans
+          // md0 read, md0 write, md1 read, md1 write top-to-bottom or left-to-right. Keying on
+          // one axis alone would flip the order the moment the wire tilted past flat.
+          if (Math.abs(ny) >= Math.abs(nx) ? ny < 0 : nx < 0) { nx = -nx; ny = -ny; }
           // Then the offset is CLAMPED to what both cards can actually receive: a lane
           // that reaches further than the narrower card is pulled back to its edge (minus
           // a small inset), so every wire crosses both boxes and plugs into an edge no

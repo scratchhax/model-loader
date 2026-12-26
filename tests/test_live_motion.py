@@ -112,6 +112,14 @@ class TestMachine:
         # the stage rect; these two conversions are what that looks like, pinned.
         assert "nx * mag / s.width * 100" in html
         assert "ny * mag / s.height * 100" in html
+        # The normal is CANONICAL, not the wire's own: derived from travel it points one way
+        # for storage->RAM and the other for the reversed write beside it, so one cable's two
+        # wires meant opposite physical things - and dragging storage across RAM flipped the
+        # whole fan. Reading order decides it instead: down for a fan that stacks vertically,
+        # right for one that stacks horizontally, so an off is reading order in every
+        # arrangement and each cable scans read-then-write. Keying on one axis alone would
+        # flip the stack as soon as the wire tilted off flat.
+        assert "if (Math.abs(ny) >= Math.abs(nx) ? ny < 0 : nx < 0) { nx = -nx; ny = -ny; }" in html
         # And every lane is clamped to what BOTH cards can receive (the support radius of
         # each box along the wire's normal), so a crowded fan or a narrow browser window
         # pulls the outer wires back onto the card faces instead of missing them.
