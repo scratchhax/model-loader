@@ -26,6 +26,9 @@ def test_every_page_carries_the_aurora_and_the_glass_vocabulary(web, url):
     assert ".ml-glass" in r.text and ".dark .ml-glass" in r.text
     # The state keys and the reduced-motion opt-out ride along.
     assert 'html[data-box-state="generating"]' in r.text
+    # The wash's intensity is the box's: --ml-activity scales it, so the weather moves
+    # with live throughput rather than flipping on a state word.
+    assert "var(--ml-activity" in r.text
     assert "prefers-reduced-motion" in r.text
 
 
@@ -43,9 +46,12 @@ def test_the_hero_exposes_its_state_as_the_page_weather(web):
     # An empty box has nothing serving: the one state an empty box can show is idle,
     # and the hero panel is the element that carries it.
     assert 'id="hero-panel" data-box-state="idle"' in r.text
+    # An empty box serves nothing, so the activity the wash scales with is zero.
+    assert 'data-activity="0.0"' in r.text
     # The script that copies it onto <html> ships with the fragment, so it runs on the
     # first render AND after every 500 ms poll swap.
     assert "dataset.boxState" in r.text
+    assert "--ml-activity" in r.text
 
 
 def test_the_hero_panel_and_cards_are_glass_not_stickers(web):

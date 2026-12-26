@@ -147,12 +147,12 @@
     .ml-aurora-a {
       top: -20vmax; left: -14vmax;
       background: radial-gradient(circle at 32% 32%, rgba(56,189,248,.30), rgba(99,102,241,.20) 38%, transparent 66%);
-      animation: ml-drift-a 95s ease-in-out infinite alternate;
+      animation: ml-drift-a 70s ease-in-out infinite alternate;
     }
     .ml-aurora-b {
       bottom: -24vmax; right: -16vmax;
       background: radial-gradient(circle at 62% 62%, rgba(129,140,248,.24), rgba(14,165,233,.16) 42%, transparent 68%);
-      animation: ml-drift-b 120s ease-in-out infinite alternate;
+      animation: ml-drift-b 85s ease-in-out infinite alternate;
     }
     /* Light mode keeps the weather; it just wears it lighter - but not so light that
        the glass cards have nothing coloured behind them to refract. */
@@ -175,10 +175,17 @@
       to   { transform: translate3d(-9vmax, -6vmax, 0) scale(1); }
     }
     .ml-aurora-state { position: absolute; inset: 0; opacity: 0; transition: opacity 1.2s ease; }
-    .ml-aurora-sky   { background: radial-gradient(70vmax 46vmax at 50% -12%, rgba(14,165,233,.16), transparent 70%); }
-    .ml-aurora-amber { background: radial-gradient(70vmax 46vmax at 50% -12%, rgba(245,158,11,.15), transparent 70%); }
-    html[data-box-state="generating"] .ml-aurora-sky   { opacity: 1; }
-    html[data-box-state="loading"]    .ml-aurora-amber { opacity: 1; }
+    /* A vertical wash from the top edge, not a radial disc: the cards start a screen
+       below the header, and a radial centred off-screen faded out before reaching
+       them. This fades through the box bar and the first row of panels, so the
+       weather sits BEHIND the thing it describes. */
+    .ml-aurora-sky   { background: linear-gradient(to bottom, rgba(14,165,233,.26), rgba(99,102,241,.10) 34%, transparent 62%); }
+    .ml-aurora-amber { background: linear-gradient(to bottom, rgba(245,158,11,.26), rgba(217,119,6,.10) 34%, transparent 62%); }
+    /* The wash's intensity is the box's: --ml-activity (0..1, set by the hero from live
+       tok/s) lifts it from a hint to full while the state holds. 1.2 s of transition
+       turns the 500 ms polls into a chase, so the sky swells and eases with the work. */
+    html[data-box-state="generating"] .ml-aurora-sky   { opacity: calc(0.55 + 0.45 * var(--ml-activity, 0)); }
+    html[data-box-state="loading"]    .ml-aurora-amber { opacity: calc(0.60 + 0.40 * var(--ml-activity, 0)); }
     @media (prefers-reduced-motion: reduce) {
       .ml-aurora-blob { animation: none; }
       .ml-aurora-state { transition: none; }

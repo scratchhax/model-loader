@@ -45,7 +45,15 @@
    <html> as data-box-state, which is what the aurora layers in base.html key off.
    sky = actively inferring (generating or prefill), amber = a model is loading. #}
 {% set box_state = 'loading' if hero_loading else ('generating' if hero_glow == 'sky' else 'idle') %}
-<div id="hero-panel" data-box-state="{{ box_state }}"
+{# How hard the box is working, 0..1: current tok/s (out OR in - a prompt read is work too)
+   against a 140 tok/s reference, so this box's ~90-120 saturates it. The aurora's state
+   wash scales with it, which is what makes the weather move WITH the box rather than
+   switching on a state word: a slow generation is a dim sky, a fast one a full one, and
+   idle lets it fade out over the same 1.2 s the state change takes. #}
+{% set _tps_now = ((speed.gen_tps if speed and speed.gen_tps else 0)
+                   + (speed.prefill_tps if speed and speed.prefill_tps else 0)) %}
+{% set activity = ([1.0, _tps_now / 140] | min) | round(2) %}
+<div id="hero-panel" data-box-state="{{ box_state }}" data-activity="{{ activity }}"
      class="relative overflow-hidden rounded-2xl border ml-glass px-5 py-4 text-slate-800 dark:text-slate-100 transition-[border-color,box-shadow] duration-1000 ease-out
             {% if hero_glow == 'sky' %}border-sky-500/50 shadow-[0_0_60px_-18px_rgba(14,165,233,0.65)]
             {% elif hero_glow == 'amber' %}border-amber-500/50 shadow-[0_0_60px_-18px_rgba(245,158,11,0.6)]
@@ -544,6 +552,10 @@
   // polled every 500 ms, so the weather is never more than a poll stale.
   (function () {
     var el = document.getElementById('hero-panel');
-    if (el) document.documentElement.dataset.boxState = el.dataset.boxState || 'idle';
+    if (!el) return;
+    document.documentElement.dataset.boxState = el.dataset.boxState || 'idle';
+    // The aurora's intensity follows the box's actual throughput, so the wash brightens
+    // and dims with the work instead of flipping on a state word.
+    document.documentElement.style.setProperty('--ml-activity', el.dataset.activity || '0');
   })();
 </script>
