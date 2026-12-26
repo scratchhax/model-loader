@@ -20,7 +20,7 @@
 
 {% if openwebui and openwebui.found %}
 {% set drift = (openwebui.missing_backends | length) + (openwebui.stale_urls | length) %}
-<div class="mt-4 rounded-xl border {% if drift %}border-amber-300 dark:border-amber-800 bg-amber-50/50 dark:bg-amber-950/20{% else %}border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900{% endif %} p-4 flex items-start justify-between gap-3">
+<div class="mt-4 rounded-xl border {% if drift %}border-amber-300 dark:border-amber-800 bg-amber-50/50 dark:bg-amber-950/20{% else %}border-slate-200 dark:border-slate-800 ml-glass{% endif %} p-4 flex items-start justify-between gap-3">
   <div class="min-w-0">
     <div class="text-sm font-medium inline-flex items-center gap-2">
       {{ icon('link', 14) }} OpenWebUI
@@ -269,7 +269,7 @@
 </section>
 {% endfor %}
 
-<details class="mt-8 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
+<details class="mt-8 rounded-xl border border-slate-200 dark:border-slate-800 ml-glass"
          x-data="{ tab: 'cuda', copied: '', word: 'copied' }">
   <summary class="cursor-pointer px-4 py-3 text-sm font-medium inline-flex items-center gap-2">
     {{ icon('plus', 14) }} Add another backend

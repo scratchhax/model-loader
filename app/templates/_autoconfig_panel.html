@@ -188,7 +188,7 @@
               hx-swap="innerHTML"
               class="inline-flex items-center gap-1 rounded-md border px-3 py-1.5 text-xs font-mono tabular-nums transition
                      {% if n == rec.n_sessions %}bg-sky-100 dark:bg-sky-950/60 border-sky-400 dark:border-sky-700 ring-1 ring-sky-500 text-sky-800 dark:text-sky-200
-                     {% else %}bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-sky-400{% endif %}"
+                     {% else %}ml-glass border-slate-200 dark:border-slate-800 hover:border-sky-400{% endif %}"
               title="{{ n }} concurrent session{{ '' if n == 1 else 's' }}">
         {{ n }}
       </button>
@@ -221,7 +221,7 @@
               hx-swap="innerHTML"
               class="inline-flex items-center gap-2 rounded-md border px-3 py-1.5 text-xs transition
                      {% if active %}bg-sky-100 dark:bg-sky-950/60 border-sky-400 dark:border-sky-700 ring-1 ring-sky-500 text-sky-800 dark:text-sky-200
-                     {% else %}bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-sky-400{% endif %}">
+                     {% else %}ml-glass border-slate-200 dark:border-slate-800 hover:border-sky-400{% endif %}">
         <span class="font-medium">{{ label }}</span>
         {% if st %}
         <span class="font-mono tabular-nums text-slate-500 dark:text-slate-400">ctx {{ format_ctx(st.ctx) }}{% if 'fit' not in rec.values and st.total_layers %} · {{ st.gpu_layers }}/{{ st.total_layers }}L on GPU{% endif %}</span>
@@ -268,10 +268,10 @@
               hx-swap="innerHTML"
               class="text-left rounded-md border px-3 py-2 transition"
               {% if p.key == rec.active_preset %}
-              :class="on ? 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-sky-400'
+              :class="on ? 'ml-glass border-slate-200 dark:border-slate-800 hover:border-sky-400'
                          : 'bg-sky-100 dark:bg-sky-950/60 border-sky-400 dark:border-sky-700 ring-1 ring-sky-500'"
               {% else %}
-              :class="'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-sky-400'"
+              :class="'ml-glass border-slate-200 dark:border-slate-800 hover:border-sky-400'"
               {% endif %}>
         <div class="flex items-center gap-1.5 text-sm font-medium">
           {{ icon(p.icon, 14) }} {{ p.label }}
@@ -319,7 +319,7 @@
       <button type="button" @click="toggle()"
               class="text-left rounded-md border px-3 py-2 transition"
               :class="on ? 'bg-sky-100 dark:bg-sky-950/60 border-sky-400 dark:border-sky-700 ring-1 ring-sky-500'
-                         : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-sky-400'">
+                         : 'ml-glass border-slate-200 dark:border-slate-800 hover:border-sky-400'">
         <div class="flex items-center gap-1.5 text-sm font-medium">
           {{ icon('sliders', 14) }} Custom
           <span class="ml-auto text-[10px] text-sky-700 dark:text-sky-300" x-show="on" x-cloak>selected</span>
@@ -343,7 +343,7 @@
     </div>
 
     {# the slider itself #}
-    <div x-show="on" x-cloak class="mt-3 rounded-md border border-sky-300 dark:border-sky-800 bg-white dark:bg-slate-900 p-3">
+    <div x-show="on" x-cloak class="mt-3 rounded-md border border-sky-300 dark:border-sky-800 ml-glass p-3">
       <div class="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
         <span>more speed</span>
         <span class="font-mono" x-text="(idx+1) + ' / ' + pts.length + ' points'"></span>
@@ -535,7 +535,7 @@
 
   {# recommendation summary #}
   {% if rec.recommended_backend %}
-  <div class="mt-4 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-3">
+  <div class="mt-4 rounded-md ml-glass border border-slate-200 dark:border-slate-800 p-3">
     <div class="text-xs uppercase tracking-wide text-slate-500 dark:text-slate-400">Recommendation</div>
     <div class="mt-1 text-sm">
       Assign to <span class="font-mono font-semibold text-sky-700 dark:text-sky-300">{{ rec.recommended_backend }}</span>
@@ -595,7 +595,7 @@
               class="text-left rounded-md border px-3 py-2 transition
                      {% if _blocked %}bg-slate-50 dark:bg-slate-900/40 border-slate-200 dark:border-slate-800 opacity-50 cursor-not-allowed
                      {% elif sp.key == rec.active_spec_profile %}bg-sky-100 dark:bg-sky-950/60 border-sky-400 dark:border-sky-700 ring-1 ring-sky-500
-                     {% else %}bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-sky-400{% endif %}"
+                     {% else %}ml-glass border-slate-200 dark:border-slate-800 hover:border-sky-400{% endif %}"
               title="{% if _blocked %}Needs a draft head beside the model or a built-in MTP layer{% else %}{{ sp.blurb }}{% endif %}">
         <div class="flex items-center gap-1.5 text-sm font-medium">
           {{ icon(sp.icon, 14) }} {{ sp.label }}
@@ -658,7 +658,7 @@
 
   {# values to apply #}
   <div class="mt-4 grid gap-3 md:grid-cols-2">
-    <div class="rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-3">
+    <div class="rounded-md ml-glass border border-slate-200 dark:border-slate-800 p-3">
       <div class="text-xs uppercase tracking-wide text-slate-500 dark:text-slate-400">Values to set</div>
       <table class="mt-2 w-full text-xs font-mono">
         {% for k, v in rec.values.items() %}
@@ -672,7 +672,7 @@
         {% endfor %}
       </table>
     </div>
-    <div class="rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-3">
+    <div class="rounded-md ml-glass border border-slate-200 dark:border-slate-800 p-3">
       <div class="text-xs uppercase tracking-wide text-slate-500 dark:text-slate-400">Not applicable</div>
       <ul class="mt-2 text-xs text-slate-600 dark:text-slate-300 space-y-1 list-disc list-inside">
         {% for u in rec.unavailable %}<li>{{ u }}</li>{% endfor %}

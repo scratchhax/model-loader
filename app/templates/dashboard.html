@@ -36,7 +36,7 @@
    a scroll below the cards. Sticky at the header's measured height rather than a hard-coded
    one, because the header can wrap taller on a narrow window. It carries the page background
    and its own top padding, so nothing scrolling past shows between it and the header. #}
-<div id="box-bar" class="sticky top-[57px] z-20 -mx-2 mt-2 flex items-stretch gap-2 bg-slate-50 px-2 pb-1 pt-2 dark:bg-slate-950">
+<div id="box-bar" class="sticky top-[57px] z-20 -mx-2 mt-2 flex items-stretch gap-2 bg-slate-50/70 px-2 pb-1 pt-2 backdrop-blur-md dark:bg-slate-950/70">
   <div class="min-w-0 flex-1" hx-get="/boxbar" hx-trigger="load, every 1s" hx-swap="innerHTML">
     {% include "_box_bar.html" %}
   </div>
@@ -82,7 +82,7 @@
    card panel above with what it is doing, and the full list, idle ones included, is the
    Engines page's job. Disk space went up into the box, beside the other capacities. #}
 <div class="mt-4 grid items-start gap-4 lg:grid-cols-2">
-  <section class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 px-5 py-4 text-slate-800 dark:text-slate-200">
+  <section class="rounded-2xl border border-slate-200 dark:border-slate-800 ml-glass px-5 py-4 text-slate-800 dark:text-slate-200">
     <div class="flex items-baseline justify-between">
       <h2 class="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500 dark:text-slate-400">Models</h2>
       <a href="/models" class="text-[11px] text-slate-500 hover:underline dark:text-slate-400">Models →</a>

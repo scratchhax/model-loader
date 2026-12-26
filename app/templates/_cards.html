@@ -87,7 +87,7 @@
   {% set hot = c.vram_pct >= 92 %}
   {% set util = [[c.util_pct, 0] | max, 100] | min %}
   <section id="gpu-panel-{{ i }}"
-           class="relative overflow-hidden rounded-2xl border bg-white dark:bg-slate-950 px-5 py-4 text-slate-800 dark:text-slate-200 transition-[border-color,box-shadow] duration-1000 ease-out {{ kind_glow(p.glow) }}">
+           class="relative overflow-hidden rounded-2xl border ml-glass px-5 py-4 text-slate-800 dark:text-slate-200 transition-[border-color,box-shadow] duration-1000 ease-out {{ kind_glow(p.glow) }}">
 
     {# The wash behind the panel, one per kind, so the fade between them is an opacity
        transition (a gradient itself cannot be transitioned). #}
@@ -299,7 +299,7 @@
 
 {# ---- stopped GPU containers, and the engine switch where there is one ---- #}
 {% if stopped or (engines and engines | length > 1) %}
-<div class="mt-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 px-5 py-3 text-slate-800 dark:text-slate-200">
+<div class="mt-4 rounded-2xl border border-slate-200 dark:border-slate-800 ml-glass px-5 py-3 text-slate-800 dark:text-slate-200">
   {% if stopped %}
   <div class="flex flex-wrap items-center gap-2">
     <span class="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500 dark:text-slate-400">Stopped</span>
@@ -321,7 +321,7 @@
 </div>
 {% endif %}
 {% else %}
-<div class="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950/95 px-4 py-6 text-center text-[11px] text-slate-500">
+<div class="rounded-xl border border-slate-200 dark:border-slate-800 ml-glass px-4 py-6 text-center text-[11px] text-slate-500">
   No GPU readings yet. They fill in within a second or two of the sampler's next pass.
 </div>
 {% endif %}

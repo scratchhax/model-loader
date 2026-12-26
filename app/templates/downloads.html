@@ -30,7 +30,7 @@
   </div>
 </div>
 
-<details class="mt-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-card">
+<details class="mt-5 rounded-xl border border-slate-200 dark:border-slate-800 ml-glass shadow-card">
   <summary class="cursor-pointer px-4 py-3 text-sm font-medium inline-flex items-center gap-2">{{ icon('upload', 14) }} Import from URL</summary>
   <form hx-post="/download/url"
         hx-target="#url-import-toast"
@@ -40,12 +40,12 @@
     <div>
       <label class="block text-xs font-medium">GGUF URL</label>
       <input name="url" required type="url" placeholder="https://example.com/model.gguf"
-             class="mt-1 w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono">
+             class="mt-1 w-full rounded-md border border-slate-300 dark:border-slate-700 ml-glass px-3 py-2 text-sm font-mono">
     </div>
     <div>
       <label class="block text-xs font-medium">Filename <span class="opacity-60">(optional; derived from URL)</span></label>
       <input name="filename" placeholder="my-model.gguf"
-             class="mt-1 w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono">
+             class="mt-1 w-full rounded-md border border-slate-300 dark:border-slate-700 ml-glass px-3 py-2 text-sm font-mono">
     </div>
     <div class="flex items-center gap-3">
       <button class="rounded-md bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 px-4 py-2 text-sm font-medium">Queue download</button>

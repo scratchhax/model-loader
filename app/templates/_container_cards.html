@@ -2,7 +2,7 @@
    per engine, so the empty-state note lives there (per engine) rather than here. #}
 <div class="grid gap-4 md:grid-cols-2">
   {% for b in backends %}
-  <div class="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
+  <div class="rounded-xl border border-slate-200 dark:border-slate-800 ml-glass p-4">
 
     {# the polling zone — refreshes every 2s independently #}
     <div hx-get="/containers/{{ b.name }}/dashboard"
@@ -44,7 +44,7 @@
             hx-target="#strata-pin-out-{{ b.name }}" hx-swap="innerHTML"
             class="mt-2 flex flex-wrap items-center gap-2 text-xs">
         <select name="card"
-                class="rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1 font-mono">
+                class="rounded-md border border-slate-300 dark:border-slate-700 ml-glass px-2 py-1 font-mono">
           {% for c in strata_pin.choices %}
           <option value="{{ c.value }}" {% if strata_pin.file == c.value %}selected{% endif %}>{{ c.label }}</option>
           {% endfor %}
@@ -128,11 +128,11 @@
             x-data="{}"
             class="mt-2 space-y-2">
         <textarea x-ref="pbox" name="prompt" rows="2" required placeholder="e.g. Write a haiku about GPUs."
-                  class="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1.5 text-sm"></textarea>
+                  class="w-full rounded-md border border-slate-300 dark:border-slate-700 ml-glass px-2 py-1.5 text-sm"></textarea>
         <div class="flex items-center gap-2 flex-wrap">
           <label class="text-xs text-slate-500 dark:text-slate-400">max tokens</label>
           <input type="number" name="max_tokens" value="256" min="1" max="4096"
-                 class="w-24 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1 text-xs font-mono">
+                 class="w-24 rounded-md border border-slate-300 dark:border-slate-700 ml-glass px-2 py-1 text-xs font-mono">
           {% from "_icons.html" import icon %}
           <button class="inline-flex items-center gap-1 rounded-md bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 px-3 py-1 text-xs font-medium shadow-card">{{ icon('send', 12) }} Send</button>
           <span id="test-ind-{{ b.name }}" class="htmx-indicator text-xs text-slate-500 dark:text-slate-400">generating…</span>
@@ -166,8 +166,8 @@
       <summary class="cursor-pointer text-xs text-slate-500 dark:text-slate-400">Show logs (last 200 lines)</summary>
       <div class="mt-2 flex flex-wrap items-center gap-2 text-xs">
         <input name="q" placeholder="filter text (substring)"
-               class="flex-1 min-w-40 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1 font-mono">
-        <select name="level" class="rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1">
+               class="flex-1 min-w-40 rounded-md border border-slate-300 dark:border-slate-700 ml-glass px-2 py-1 font-mono">
+        <select name="level" class="rounded-md border border-slate-300 dark:border-slate-700 ml-glass px-2 py-1">
           <option value="">all</option>
           <option value="error">errors</option>
           <option value="warn">warnings+</option>

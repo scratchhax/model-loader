@@ -1,10 +1,10 @@
 {# New-section row #}
-<div class="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 mb-4">
+<div class="rounded-xl border border-slate-200 dark:border-slate-800 ml-glass p-4 mb-4">
   {% if unregistered %}
   <form hx-get="/engines/llama/section/new" hx-target="#section-list" hx-swap="innerHTML"
         class="flex flex-wrap items-center gap-3">
     <label class="text-sm font-medium">Add entry for:</label>
-    <select name="name" class="rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-1.5 text-sm font-mono">
+    <select name="name" class="rounded-md border border-slate-300 dark:border-slate-700 ml-glass px-3 py-1.5 text-sm font-mono">
       {% for stem in unregistered %}
       <option value="{{ stem }}">{{ stem }}</option>
       {% endfor %}

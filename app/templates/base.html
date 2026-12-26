@@ -130,10 +130,87 @@
       from { opacity: 0; transform: translateY(2px); }
       to   { opacity: 1; transform: translateY(0); }
     }
+
+    /* ---- ambient aurora ----------------------------------------------------
+       Two slow-drifting colour blobs behind everything, plus a state layer the
+       hero drives (html[data-box-state]): the sky wash swells while the box is
+       generating, the amber one while a model loads. It is the page's weather -
+       the same grammar the hero's own border washes use, lifted to the whole
+       viewport so every panel reads as glass sitting ON something.
+       The blobs move on transform alone and stop under prefers-reduced-motion;
+       the state layer cross-fades opacity over 1.2 s, so a swap never snaps. */
+    #ml-aurora { position: fixed; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; }
+    .ml-aurora-blob {
+      position: absolute; width: 58vmax; height: 58vmax; border-radius: 9999px;
+      filter: blur(110px); opacity: .5; will-change: transform;
+    }
+    .ml-aurora-a {
+      top: -20vmax; left: -14vmax;
+      background: radial-gradient(circle at 32% 32%, rgba(56,189,248,.30), rgba(99,102,241,.20) 38%, transparent 66%);
+      animation: ml-drift-a 95s ease-in-out infinite alternate;
+    }
+    .ml-aurora-b {
+      bottom: -24vmax; right: -16vmax;
+      background: radial-gradient(circle at 62% 62%, rgba(129,140,248,.24), rgba(14,165,233,.16) 42%, transparent 68%);
+      animation: ml-drift-b 120s ease-in-out infinite alternate;
+    }
+    /* Light mode keeps the weather; it just wears it lighter - but not so light that
+       the glass cards have nothing coloured behind them to refract. */
+    .ml-aurora-a { opacity: .55; }
+    .ml-aurora-b { opacity: .5; }
+    .dark .ml-aurora-a {
+      background: radial-gradient(circle at 32% 32%, rgba(56,189,248,.16), rgba(99,102,241,.12) 38%, transparent 66%);
+      opacity: .65;
+    }
+    .dark .ml-aurora-b {
+      background: radial-gradient(circle at 62% 62%, rgba(129,140,248,.14), rgba(14,165,233,.09) 42%, transparent 68%);
+      opacity: .6;
+    }
+    @keyframes ml-drift-a {
+      from { transform: translate3d(0, 0, 0) scale(1); }
+      to   { transform: translate3d(10vmax, 7vmax, 0) scale(1.14); }
+    }
+    @keyframes ml-drift-b {
+      from { transform: translate3d(0, 0, 0) scale(1.06); }
+      to   { transform: translate3d(-9vmax, -6vmax, 0) scale(1); }
+    }
+    .ml-aurora-state { position: absolute; inset: 0; opacity: 0; transition: opacity 1.2s ease; }
+    .ml-aurora-sky   { background: radial-gradient(70vmax 46vmax at 50% -12%, rgba(14,165,233,.16), transparent 70%); }
+    .ml-aurora-amber { background: radial-gradient(70vmax 46vmax at 50% -12%, rgba(245,158,11,.15), transparent 70%); }
+    html[data-box-state="generating"] .ml-aurora-sky   { opacity: 1; }
+    html[data-box-state="loading"]    .ml-aurora-amber { opacity: 1; }
+    @media (prefers-reduced-motion: reduce) {
+      .ml-aurora-blob { animation: none; }
+      .ml-aurora-state { transition: none; }
+    }
+
+    /* ---- glass panels ------------------------------------------------------
+       The card surface: translucent, blurred, with a hairline of light along
+       the top edge. Cards keep their Tailwind radius/border/padding classes and
+       give up only their opaque background to this, so a panel stays a panel -
+       it just stops being a sticker on a flat page. */
+    .ml-glass {
+      background: rgb(255 255 255 / 0.72);
+      backdrop-filter: blur(14px) saturate(1.5);
+      -webkit-backdrop-filter: blur(14px) saturate(1.5);
+      box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.45);
+    }
+    .dark .ml-glass {
+      background: rgb(15 23 42 / 0.55);
+      box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.05);
+    }
   </style>
 </head>
 <body class="h-full font-sans bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
-  <header class="sticky top-0 z-30 border-b border-slate-200/70 dark:border-slate-800/80 bg-white/80 dark:bg-slate-900/80 backdrop-blur">
+  {# The weather behind the page - see the aurora CSS in <style> above. Fixed and
+     pointer-none, so it never scrolls, never clicks, and never costs layout. #}
+  <div id="ml-aurora" aria-hidden="true">
+    <div class="ml-aurora-blob ml-aurora-a"></div>
+    <div class="ml-aurora-blob ml-aurora-b"></div>
+    <div class="ml-aurora-state ml-aurora-sky"></div>
+    <div class="ml-aurora-state ml-aurora-amber"></div>
+  </div>
+  <header class="sticky top-0 z-30 border-b border-slate-200/70 dark:border-slate-800/80 bg-white/60 dark:bg-slate-950/60 backdrop-blur-xl">
     {% from "_icons.html" import icon %}
     {# The header and <main> share one centred container, so the logo lines up with the page's
        left edge at every width. 100rem because the logo, the tab row and the controls need about
@@ -194,7 +271,7 @@
             {{ icon('menu', 14) }}<span data-nav-more-label>More</span>{{ icon('chevron-down', 14) }}
           </button>
           <div id="nav-more-menu" data-nav-menu hidden
-               class="absolute right-0 top-full mt-1 min-w-[12rem] rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-card-lg py-1 z-40">
+               class="absolute right-0 top-full mt-1 min-w-[12rem] rounded-lg border border-slate-200 dark:border-slate-800 ml-glass shadow-card-lg py-1 z-40">
             {% for href, key, label, ic in nav_items %}
               <a href="{{ href }}" data-nav-key="{{ key }}" style="display: none"{% if active == key %} aria-current="page"{% endif %}
                  class="flex items-center gap-2 px-3 py-1.5 whitespace-nowrap
@@ -308,7 +385,7 @@
            x-transition:enter="transition ease-out duration-150"
            x-transition:enter-start="opacity-0 scale-95"
            x-transition:enter-end="opacity-100 scale-100"
-           class="w-full max-w-xl rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-card-lg overflow-hidden">
+           class="w-full max-w-xl rounded-xl ml-glass border border-slate-200 dark:border-slate-800 shadow-card-lg overflow-hidden">
         <div class="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 px-4 py-3">
           <span class="text-slate-400 dark:text-slate-500">{% from "_icons.html" import icon %}{{ icon('search', 15) }}</span>
           <input x-ref="q" x-model="query" @input="cursor=0" @keydown.escape="open=false" @keydown.arrow-down.prevent="move(1)" @keydown.arrow-up.prevent="move(-1)" @keydown.enter.prevent="activate()"
