@@ -10,9 +10,9 @@ from . import db, energy, gpu_activity, hw, services
 from . import strata as strata_engine
 from . import router_api
 from .config import settings
+from .web import _blocked_chip
 from .routers import api as api_router
 from .routers import badges as badges_router
-from .routers import benchmark as benchmark_router
 from .routers import config as config_router
 from .routers import containers as containers_router
 from .routers import downloads as downloads_router
@@ -20,20 +20,20 @@ from .routers import models as models_router
 from .routers import overview as overview_router
 from .routers import palette as palette_router
 from .routers import power as power_router
-from .routers import prompts as prompts_router
+from .routers import reports as reports_router
 from .routers import router_tab as router_tab_router
 from .routers import search as search_router
 from .routers import settings as settings_router
 from .routers import strata as strata_router
-from .routers import maya as maya_router
 from .routers import updates as updates_router
 
 app = FastAPI(title="Model Loader")
 
 
 # Paths a read-only instance may still write to: its own router settings, which live in its own
-# database and drive nothing on the host.
-_READONLY_ALLOW = ("/router/",)
+# database and drive nothing on the host. /reports/ joins because its only write is the cost
+# comparison's settings (headline model, electricity price, rig cost) - same nature, same rule.
+_READONLY_ALLOW = ("/router/", "/reports/")
 
 
 @app.middleware("http")
@@ -50,6 +50,12 @@ async def _readonly_guard(request: Request, call_next):
     if (settings.router_readonly
             and request.method in ("POST", "PUT", "PATCH", "DELETE")
             and not request.url.path.startswith(_READONLY_ALLOW)):
+        if request.headers.get("hx-request") == "true":
+            # HTMX swaps on 2xx only, so a bare 403 makes a refused button look dead: click,
+            # and nothing visibly happens. Answer with the app's blocked chip instead, so the
+            # reason reaches the screen the same way every other refusal does.
+            return _blocked_chip("read-only instance: the live Model Loader owns this action",
+                                 "Blocked: read-only instance")
         return JSONResponse(
             status_code=403,
             content={"detail": "read-only instance: the live Model Loader owns this action"},
@@ -121,7 +127,6 @@ def _startup() -> None:
     # worked in the two-process dev container and nowhere else.
     router_api._init_db()
     router_api._init_rollup()
-    db.seed_bench_prompts()
     # Downloads a deploy or restart interrupted; a single-stream temp resumes where it stopped.
     downloads_router.manager.resume_pending()
     hw.start_sampler()
@@ -198,24 +203,9 @@ app.include_router(config_router.router)
 app.include_router(containers_router.router)
 
 
-# ---------- Maya ----------
-
-app.include_router(maya_router.router)
-
-
 # ---------- Engine updates ----------
 
 app.include_router(updates_router.router)
-
-
-# ---------- Prompt library ----------
-
-app.include_router(prompts_router.router)
-
-
-# ---------------------------------------------------------------- benchmark
-
-app.include_router(benchmark_router.router)
 
 
 app.include_router(badges_router.router)
@@ -229,6 +219,11 @@ app.include_router(strata_router.router)
 # ---------- Router ----------
 
 app.include_router(router_tab_router.router)
+
+
+# ---------- Reports ----------
+
+app.include_router(reports_router.router)
 
 
 # ---------- JSON API (read-only, for dashboards and scripts) ----------

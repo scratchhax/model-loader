@@ -10,6 +10,7 @@ from docker.errors import APIError, DockerException, NotFound
 from .. import engine_registry
 from .dockerbase import _docker_client
 from .backends import (_effective_container_names, _extract_ports, _restart_errors, auth_headers,
+                     backend_host,
                      _restart_errors_lock, engine_for)
 from .gpu import gpu_engines, gpu_holders
 from .stratactl import strata_load, strata_unload
@@ -79,8 +80,8 @@ def _vram_held_gb(exclude: set[str]) -> float:
         return 0.0
 
 
-# How long each engine gets to answer after `docker start` (engine_registry; Maya's is the long
-# one). router_api._NARRATE_MAX_S is sized past the longest.
+# How long each engine gets to answer after `docker start` (engine_registry; DeepSeek's is the
+# long one). router_api._NARRATE_MAX_S is sized past the longest.
 READY_TIMEOUT_S = {n: e.ready_timeout_s for n, e in engine_registry.ENGINES.items()}
 _READY_TIMEOUT_DEFAULT_S = engine_registry.DEFAULT_READY_TIMEOUT_S
 
@@ -109,7 +110,7 @@ def _wait_ready(name: str, timeout: float | None = None, quiet: bool = False) ->
         timeout = READY_TIMEOUT_S.get(engine, _READY_TIMEOUT_DEFAULT_S)
     strata = engine_registry.speaks_strata(engine)
     spec = engine_registry.get(engine)
-    url = f"http://{name}:{port}{spec.ready_path if spec else '/v1/models'}"
+    url = f"http://{backend_host(name)}:{port}{spec.ready_path if spec else '/v1/models'}"
     deadline = time.time() + timeout
     while time.time() < deadline:
         try:

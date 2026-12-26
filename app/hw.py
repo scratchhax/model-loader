@@ -36,6 +36,11 @@ class GpuCard:
     power_cap_w: float = 0.0
     fan_pct: float = 0.0     # 0 when the card does not report a fan, or reports it as stopped
     fan_rpm: float = 0.0
+    # How busy the card's OWN memory controller is (amdgpu's mem_busy_percent, NVIDIA's
+    # utilization.memory). Deliberately labelled VRAM busy rather than "memory": it counts the
+    # link between the GPU and its VRAM chips, NOT the PCIe path to host RAM - there is no
+    # PCIe byte counter anywhere on this stack, so nothing here claims to know that.
+    mem_busy_pct: float = 0.0
     # PCI bus id, on NVIDIA. A container given one card numbers it 0 whichever card it is, so
     # the bus is the only thing that says which of the HOST's cards this reading describes.
     bus: str = ""
@@ -171,7 +176,7 @@ def _read_nvidia(container) -> GpuStats | None:
     """
     cmd = (
         "nvidia-smi --query-gpu=utilization.gpu,memory.used,memory.total,"
-        "temperature.gpu,power.draw,name,fan.speed,power.limit,pci.bus_id "
+        "temperature.gpu,power.draw,name,fan.speed,power.limit,pci.bus_id,utilization.memory "
         "--format=csv,noheader,nounits"
     )
     try:
@@ -207,6 +212,12 @@ def _read_nvidia(container) -> GpuStats | None:
                 power_cap = float(parts[7]) if len(parts) > 7 else 0.0
             except ValueError:
                 power_cap = 0.0
+            # utilization.memory is the card's own memory-controller busy %, and reads "[N/A]"
+            # on some drivers - parsed leniently, like the fan and the cap above it.
+            try:
+                mem_busy = float(parts[9]) if len(parts) > 9 else 0.0
+            except ValueError:
+                mem_busy = 0.0
             cards.append(GpuCard(
                 index=len(cards), name=names[-1],
                 util_pct=utils[-1],
@@ -214,6 +225,7 @@ def _read_nvidia(container) -> GpuStats | None:
                 vram_total_gb=round(mems_total[-1] / 1024.0, 2),
                 temp_c=temps[-1], power_w=powers[-1], power_cap_w=power_cap,
                 fan_pct=fan_pct, bus=parts[8] if len(parts) > 8 else "",
+                mem_busy_pct=mem_busy,
             ))
         if not utils:
             return None
@@ -348,7 +360,7 @@ def _read_amd_power(container) -> dict[str, tuple[float, float]]:
 # The amdgpu driver publishes per-card telemetry in sysfs, world-readable from any container,
 # this one included, with no /dev/kfd and no ROCm. It is the first source because the rocm-smi
 # route needs a running GPU container that ships rocm-smi, and none does while Strata 0.2 holds
-# the cards (its image has no ROCm tools, and Maya's and llama's are stopped then).
+# the cards (its image has no ROCm tools, and the other engines' containers are stopped then).
 _SYSFS_DRM = "/sys/class/drm"
 
 # PCI device id -> name. The driver exposes no marketing name for these cards (product_name is
@@ -371,7 +383,8 @@ def _read_amd_sysfs(root: str = _SYSFS_DRM) -> GpuStats | None:
     number the cards in, and every per-card figure on the page is matched to theirs. The drm numbers
     do not follow it here: card0 is 0000:08:00.0 (behind the chipset, the slow link) and card2 is
     0000:03:00.0 (on the CPU's lanes); the engines call them card 1 and card 0, and Strata's own
-    PCIe probe (19.1 vs 6.6 GB/s) and Maya's (0.19 vs 1.07 ms an expert) agree on which is which.
+    PCIe probe (19.1 vs 6.6 GB/s) and the expert-load timings (0.19 vs 1.07 ms an expert) agree
+    on which is which.
     Displays and the iGPU (no mem_info_vram_total) are skipped.
     """
     import glob
@@ -416,6 +429,7 @@ def _read_amd_sysfs(root: str = _SYSFS_DRM) -> GpuStats | None:
             # pwm1 is 0-255; rocm-smi's "Fan speed (%)" is the same figure as a percentage
             fan_pct=round(_sysfs_num(os.path.join(hw, "pwm1")) * 100.0 / 255.0, 1) if hw else 0.0,
             fan_rpm=_sysfs_num(os.path.join(hw, "fan1_input")) if hw else 0.0,
+            mem_busy_pct=_sysfs_num(os.path.join(dev, "mem_busy_percent")),
         ))
     names = [c.name for c in cards]
     display = (f"{len(names)} × {names[0]}" if len(set(names)) == 1 and len(names) > 1
@@ -921,6 +935,18 @@ _HOST_SENSORS_PATH = Path(os.environ.get("HOST_SENSORS_PATH") or "/data/host_sen
 _HOST_SENSORS_MAX_AGE_S = 15.0     # a stale file is worse than no file
 
 
+def _host_sensors_candidates() -> list[Path]:
+    """Where the publisher's file might be, in the order to look.
+
+    The container path first (the live instance's own), then this instance's data dir: a
+    host-run development instance has no /data, and when it shares the live instance's data
+    dir - the supported way to run beside the container - the published file is right there
+    and the "no CPU data" warning was a mount detail, not a missing reading.
+    """
+    out = [_HOST_SENSORS_PATH, Path(settings.data_dir) / "host_sensors.json"]
+    return out
+
+
 def host_sensors() -> dict:
     """CPU package power and host temperatures, published by host-sensors.service.
 
@@ -928,14 +954,16 @@ def host_sensors() -> dict:
     so if that unit is not running this genuinely cannot be known, and guessing would undermine
     the one number the page exists to provide.
     """
-    try:
-        raw = json.loads(_HOST_SENSORS_PATH.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    ts = float(raw.get("ts") or 0)
-    if ts and (time.time() - ts) > _HOST_SENSORS_MAX_AGE_S:
-        return {"stale": True, "age_s": round(time.time() - ts, 1)}
-    return raw
+    for path in _host_sensors_candidates():
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        ts = float(raw.get("ts") or 0)
+        if ts and (time.time() - ts) > _HOST_SENSORS_MAX_AGE_S:
+            return {"stale": True, "age_s": round(time.time() - ts, 1)}
+        return raw
+    return {}
 
 
 def host_nvidia_cards() -> list[GpuCard]:
@@ -964,7 +992,10 @@ def _nv_cards(nv: dict) -> list[GpuCard]:
                 vram_total_gb=round(float(g.get("mem_total_mib") or 0) / 1024.0, 2),
                 temp_c=float(g.get("temp_c") or 0), power_w=float(g.get("power_w") or 0),
                 power_cap_w=float(g.get("power_cap_w") or 0),
-                fan_pct=float(g.get("fan_pct") or 0), bus=str(g.get("bus") or "")))
+                fan_pct=float(g.get("fan_pct") or 0), bus=str(g.get("bus") or ""),
+                # The card's own VRAM-controller busy %, from an optional key: a publisher that
+                # predates it shows nothing rather than a steady zero.
+                mem_busy_pct=float(g.get("mem_busy_pct") or 0)))
         except (KeyError, TypeError, ValueError):
             continue
     out.sort(key=lambda c: c.index)
@@ -1193,6 +1224,304 @@ def host_series() -> tuple[list[tuple[float, float]], list[tuple[float, float]]]
     with _HOST_HIST_LOCK:
         return [(t, p) for t, p, _r in _host_history], [(t, r) for t, _p, r in _host_history]
 
+# ---------- disk I/O ----------
+# /proc/diskstats is system-wide, so inside a container it still reports the HOST's counters -
+# the same trick /proc/meminfo and /proc/loadavg play. The machine diagram's DISK unit pulses
+# on this, and it is the only I/O figure the box had: everything else here was capacity.
+_DISKSTATS_RE = re.compile(r"^(sd[a-z]+|nvme\d+n\d+|md\d+|vd[a-z]+|xvd[a-z]+)$")
+# (sectors_read, sectors_written, reads_completed, writes_completed) per physical device.
+_DISK_IO_CACHE: dict = {}
+
+
+def _diskstats_snapshot() -> dict[str, tuple[int, int, int, int]]:
+    out: dict[str, tuple[int, int, int, int]] = {}
+    try:
+        text = Path("/proc/diskstats").read_text(encoding="utf-8")
+    except OSError:
+        return out
+    for line in text.splitlines():
+        f = line.split()
+        if len(f) < 14 or not _DISKSTATS_RE.match(f[2]):
+            continue
+        out[f[2]] = (int(f[5]), int(f[9]), int(f[3]), int(f[7]))
+    return out
+
+
+def _storage_devices(mounts: list[tuple[str, str]] | None = None) -> list[str]:
+    """Whole-disk names backing the mounted filesystems, deduped, in mount order.
+
+    The DISK unit is the box's storage, not the models dir's disk: on a box with md0 and
+    md1 both count, because the diagram answers "what is the machine doing", not "what is
+    the models dir doing". A partition name is resolved to its whole disk because diskstats
+    counts whole disks; boot partitions and snap loops are plumbing and stay out.
+    """
+    if mounts is None:
+        mounts = []
+        try:
+            # /proc/mounts by SOURCE NAME, not /proc/self/mountinfo's major:minor: the
+            # capacity census keys by device number, this census needs the name.
+            for line in Path("/proc/mounts").read_text(encoding="utf-8").splitlines():
+                f = line.split()
+                if len(f) >= 2 and f[0].startswith("/dev/"):
+                    mounts.append((f[0], f[1]))
+        except OSError:
+            pass
+    out: list[str] = []
+    for dev, point in mounts:
+        if point == "/boot" or point.startswith("/boot/"):
+            continue
+        name = dev.rsplit("/", 1)[-1]
+        if not name or name.startswith("loop"):
+            continue
+        # A partition name is resolved to its whole disk (md0p2 -> md0, sdb1 -> sdb) ONLY
+        # when the stripped name is itself a disk: md1 and nvme0n1 end in digits and are
+        # already whole, and stripping them would invent disks that do not exist.
+        whole = name
+        if not _DISKSTATS_RE.match(name):
+            stripped = re.sub(r"p?\d+$", "", name)
+            if _DISKSTATS_RE.match(stripped):
+                whole = stripped
+        if whole and whole not in out:
+            out.append(whole)
+    return out
+
+
+def disk_io_rates(mounts: list[tuple[str, str]] | None = None) -> dict:
+    """Read/write MB/s and IOPS across the box's mounted disks since the previous call.
+
+    Zeros on the first. A delta sampler with no thread of its own: whoever asks first seeds
+    the counters, whoever asks a second later gets the rate. One stale second of idle is a
+    small under-read, which is the honest direction for a pulse rate.
+    """
+    out = {"read_mbps": 0.0, "write_mbps": 0.0, "iops": 0.0, "device": "",
+           "devices": [], "units": []}
+    snap = _diskstats_snapshot()
+    if not snap:
+        return out
+    keys = [k for k in _storage_devices(mounts) if k in snap]
+    if not keys:
+        # No mount table to read (tests, a non-Linux dev box): every physical device it can
+        # see. One wrong disk name is worse than an unnamed total.
+        keys = sorted(snap)
+    out["devices"] = keys
+    out["device"] = " · ".join(keys)
+    tot = tuple(sum(snap[k][i] for k in keys) for i in range(4))
+    now = time.time()
+    prev = _DISK_IO_CACHE.get("v")
+    _DISK_IO_CACHE["v"] = (now, {k: snap[k] for k in keys}, tot)
+    dt = (now - prev[0]) if prev else 0.0
+    if dt <= 0.05:
+        # First call, or too soon after it: zeros everywhere. The cards still render - a
+        # storage unit with no traffic since the last call is a storage unit at rest.
+        out["units"] = [{"name": k, "read_mbps": 0.0, "write_mbps": 0.0, "iops": 0.0}
+                        for k in keys]
+        return out
+    p = prev[1]
+    # Per storage unit: the diagram gives every mounted array its own wire pair to RAM, so
+    # every array's traffic is its own number, not a share of a pooled one.
+    out["units"] = [
+        {"name": k,
+         "read_mbps": round(max(0, snap[k][0] - p[k][0]) * 512 / 1e6 / dt, 1),
+         "write_mbps": round(max(0, snap[k][1] - p[k][1]) * 512 / 1e6 / dt, 1),
+         "iops": round((max(0, snap[k][2] - p[k][2])
+                        + max(0, snap[k][3] - p[k][3])) / dt, 1)}
+        for k in keys if k in p]
+    d = [max(0, tot[i] - prev[2][i]) for i in range(4)]
+    out["read_mbps"] = round(d[0] * 512 / 1e6 / dt, 1)
+    out["write_mbps"] = round(d[1] * 512 / 1e6 / dt, 1)
+    out["iops"] = round((d[2] + d[3]) / dt, 1)
+    return out
+
+
+# ---------- Network I/O ----------
+# /proc/net/dev is NAMESPACED: inside model-loader's bridge network it lists lo and the
+# container's own eth0 veth and nothing else, so the box's NIC is simply not in there. The host's
+# sysfs is bind-mounted at /host/sys for exactly this reason (verified on this machine: through
+# the mount, enp9s0's counters read byte-identical to the host's), and HOST_SYS_PATH says where
+# that mount lives - a dev instance running on the host has no mount, and plain /sys is the right
+# answer there. Nothing else in this file needs the distinction: diskstats and the GPU classes
+# are not netns-filtered, which is why they have always worked from inside the container.
+_NET_IO_CACHE: dict = {}
+
+
+def _net_sysfs_root() -> Path:
+    """Where interface sysfs lives: the host's mount when it is there, else this namespace's."""
+    for root in (os.environ.get("HOST_SYS_PATH", "/host/sys"), "/sys"):
+        p = Path(root) / "class" / "net"
+        if p.is_dir():
+            return p
+    return Path("/sys/class/net")
+
+
+def _physical_nics(root: Path) -> list[str]:
+    """Interfaces backed by real hardware, by name.
+
+    The test is the ``device`` link every PCI-backed NIC carries and no software interface has:
+    docker0, the box's br-* bridges, every veth* peer of a container's eth0 and lo all lack it.
+    Speed cannot do this job - the bridges cheerfully report 10 Gb/s - and summing interfaces
+    would count one packet three times on its way out through the NIC (container, bridge, uplink).
+    With no host mount we fall back to this namespace's /sys and may name the container's own
+    veth: an interface labelled with its real name beats a network node that says nothing."""
+    try:
+        return sorted(p.name for p in root.iterdir()
+                      if (p / "device").exists() and p.name != "lo")
+    except OSError:
+        return []
+
+
+def _nic_counters(d: Path) -> tuple[int, int, int]:
+    """(rx_bytes, tx_bytes, drops) for one interface; zeros if it vanished mid-poll."""
+    def read(rel: str) -> int:
+        try:
+            return int((d / rel).read_text(encoding="ascii").strip())
+        except (OSError, ValueError):
+            return 0
+    return (read("statistics/rx_bytes"), read("statistics/tx_bytes"),
+            read("statistics/rx_dropped") + read("statistics/tx_dropped"))
+
+
+def net_io_rates() -> dict:
+    """rx/tx MB/s for the box's physical NICs since the previous call, one entry per interface.
+
+    Zeros on the first: a delta sampler with no thread of its own, seeded by whoever asks first -
+    the same shape as disk_io_rates. Each entry also carries the link's speed and operstate, which
+    are facts about the cable rather than traffic: 1 Gb/s beside "0.4 MB/s" says whether the wire
+    is idle or merely slow, and drops are counted where they happen (the NIC), not in the stack."""
+    out = {"rx_mbps": 0.0, "tx_mbps": 0.0, "devices": [], "units": []}
+    root = _net_sysfs_root()
+    names = [n for n in _physical_nics(root) if (root / n / "statistics").is_dir()]
+    if not names:
+        return out
+    out["devices"] = names
+
+    def link(n: str) -> tuple[float, str]:
+        try:
+            # -1 or "invalid" while there is no carrier: the cable is simply unplugged.
+            speed = max(0.0, float((root / n / "speed").read_text(encoding="ascii").strip()))
+        except (OSError, ValueError):
+            speed = 0.0
+        try:
+            state = (root / n / "operstate").read_text(encoding="ascii").strip()
+        except OSError:
+            state = "unknown"
+        return speed, state
+
+    snap = {n: _nic_counters(root / n) for n in names}
+    now = time.time()
+    prev = _NET_IO_CACHE.get("v")
+    _NET_IO_CACHE["v"] = (now, snap)
+    dt = (now - prev[0]) if prev else 0.0
+    if dt <= 0.05:
+        out["units"] = [{"name": n, "rx_mbps": 0.0, "tx_mbps": 0.0, "drops_s": 0.0,
+                         "speed_mbps": link(n)[0], "state": link(n)[1]} for n in names]
+        return out
+    p = prev[1]
+    units = []
+    for n in names:
+        speed, state = link(n)
+        if n not in p:
+            # Appeared since the last call (a NIC that just got its cable): list it at rest
+            # rather than invent a rate out of a counter nobody has a previous value for.
+            units.append({"name": n, "rx_mbps": 0.0, "tx_mbps": 0.0, "drops_s": 0.0,
+                          "speed_mbps": speed, "state": state})
+            continue
+        units.append({"name": n,
+                      "rx_mbps": round(max(0, snap[n][0] - p[n][0]) / 1e6 / dt, 2),
+                      "tx_mbps": round(max(0, snap[n][1] - p[n][1]) / 1e6 / dt, 2),
+                      "drops_s": round(max(0, snap[n][2] - p[n][2]) / dt, 1),
+                      "speed_mbps": speed, "state": state})
+    out["units"] = units
+    out["rx_mbps"] = round(sum(u["rx_mbps"] for u in units), 2)
+    out["tx_mbps"] = round(sum(u["tx_mbps"] for u in units), 2)
+    return out
+
+
+# ---------- RAM I/O ----------
+# The page cache is RAM's IO: reads land here on their way from disk to a process, writes
+# leave here on their way back out. pgpgin/pgpgout count exactly that traffic in kB. (Swap
+# paging is a different number and sits at zero on a box that is not dying; the page cache
+# is the flow the disk-RAM wires actually carry, so it is what the RAM node says.)
+_MEM_IO_CACHE: dict = {}
+
+
+def _vmstat() -> dict[str, int]:
+    out: dict[str, int] = {}
+    try:
+        text = Path("/proc/vmstat").read_text(encoding="utf-8")
+    except OSError:
+        return out
+    for line in text.splitlines():
+        f = line.split()
+        if len(f) == 2:
+            try:
+                out[f[0]] = int(f[1])
+            except ValueError:
+                pass
+    return out
+
+
+def host_mem_io_rates() -> dict:
+    """Page-cache read/write MB/s through RAM since the previous call, zeros on the first.
+
+    The same delta-sampler contract as disk_io_rates: whoever asks first seeds the counters.
+    """
+    out = {"read_mbps": 0.0, "write_mbps": 0.0}
+    v = _vmstat()
+    if "pgpgin" not in v:
+        return out
+    now = time.time()
+    prev = _MEM_IO_CACHE.get("v")
+    _MEM_IO_CACHE["v"] = (now, (v["pgpgin"], v["pgpgout"]))
+    if prev is None:
+        return out
+    dt = now - prev[0]
+    if dt <= 0.05:
+        return out
+    d = [max(0, v["pgpgin"] - prev[1][0]), max(0, v["pgpgout"] - prev[1][1])]
+    out["read_mbps"] = round(d[0] * 1024 / 1e6 / dt, 1)
+    out["write_mbps"] = round(d[1] * 1024 / 1e6 / dt, 1)
+    return out
+
+
+# ---------- per-core CPU ----------
+# /proc/stat carries one line per core, and the grid on the CPU node lights one cell per
+# line - same delta-sampler contract as the disk and page-cache samplers: whoever asks
+# first seeds the counters, whoever asks a second later gets the rate. Busy is total minus
+# idle minus iowait; the aggregate "cpu" line is skipped (it would be one more cell saying
+# what the headline number already says).
+_CORE_CACHE: dict = {}
+
+
+def host_core_rates() -> list[float]:
+    """Each core's busy percent since the previous call, zeros on the first.
+
+    One cell of the CPU node's core grid per entry, in /proc/stat's order.
+    """
+    try:
+        text = Path("/proc/stat").read_text(encoding="utf-8")
+    except OSError:
+        return []
+    cur: dict[str, tuple[int, int]] = {}
+    for line in text.splitlines():
+        f = line.split()
+        if len(f) >= 11 and f[0].startswith("cpu") and f[0][3:].isdigit():
+            cur[f[0]] = (sum(int(x) for x in f[1:]), int(f[4]) + int(f[5]))
+    prev = _CORE_CACHE.get("v")
+    _CORE_CACHE["v"] = cur
+    if prev is None or not cur:
+        return [0.0] * len(cur)
+    out = []
+    for k, (total, idle) in cur.items():
+        p = prev.get(k)
+        if p is None:
+            out.append(0.0)            # a core that appeared mid-session: no delta yet
+            continue
+        dt = total - p[0]
+        busy = dt - (idle - p[1])
+        out.append(round(100.0 * max(0, busy) / dt, 1) if dt > 0 else 0.0)
+    return out
+
+
 def host_disk_gb(path: Path | str) -> tuple[float, float]:
     """(free, total) GiB for the filesystem holding `path`. (0.0, 0.0) if it cannot be read.
 
@@ -1247,12 +1576,17 @@ def _read_mounts(mountinfo: str = "/proc/self/mountinfo") -> list[tuple[str, str
         f, r = left.split(), right.split()
         if not sep or len(f) < 5 or not r or r[0] not in _REAL_FS:
             continue
+        point = _unescape_mount(f[4])
+        # Boot partitions are firmware plumbing, not filesystems anyone watches: the box bar
+        # drew the 1 GB vfat EFI partition as a ring of its own, and /boot holds the kernels.
+        if point == "/boot" or point.startswith("/boot/"):
+            continue
         key = f[2]
         if r[0] == "zfs" and len(r) > 1:
             key = "zfs:" + r[1].split("/", 1)[0]
         elif r[0] == "btrfs" and len(r) > 1:
             key = "btrfs:" + r[1]
-        out.append((key, _unescape_mount(f[4])))
+        out.append((key, point))
     return out
 
 

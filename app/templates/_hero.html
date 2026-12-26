@@ -40,8 +40,21 @@
    states over a second (stable ids, so HTMX's settle runs the transitions). #}
 {% set tint = engine_tint(hero_engine) if (hero_model and engine_tint is defined) else None %}
 {% set hero_glow = 'amber' if hero_loading else ('sky' if live else '') %}
-<div id="hero-panel"
-     class="relative overflow-hidden rounded-2xl border bg-white dark:bg-slate-950 px-5 py-4 text-slate-800 dark:text-slate-100 transition-[border-color,box-shadow] duration-1000 ease-out
+{# The page's weather follows the box: this attribute is the one source of truth for
+   "is it working", read by the script at the bottom of this fragment and copied onto
+   <html> as data-box-state, which is what the aurora layers in base.html key off.
+   sky = actively inferring (generating or prefill), amber = a model is loading. #}
+{% set box_state = 'loading' if hero_loading else ('generating' if hero_glow == 'sky' else 'idle') %}
+{# How hard the box is working, 0..1: current tok/s (out OR in - a prompt read is work too)
+   against a 140 tok/s reference, so this box's ~90-120 saturates it. The aurora's state
+   wash scales with it, which is what makes the weather move WITH the box rather than
+   switching on a state word: a slow generation is a dim sky, a fast one a full one, and
+   idle lets it fade out over the same 1.2 s the state change takes. #}
+{% set _tps_now = ((speed.gen_tps if speed and speed.gen_tps else 0)
+                   + (speed.prefill_tps if speed and speed.prefill_tps else 0)) %}
+{% set activity = ([1.0, _tps_now / 140] | min) | round(2) %}
+<div id="hero-panel" data-box-state="{{ box_state }}" data-activity="{{ activity }}"
+     class="relative overflow-hidden rounded-2xl border ml-glass px-5 py-4 text-slate-800 dark:text-slate-100 transition-[border-color,box-shadow] duration-1000 ease-out
             {% if hero_glow == 'sky' %}border-sky-500/50 shadow-[0_0_60px_-18px_rgba(14,165,233,0.65)]
             {% elif hero_glow == 'amber' %}border-amber-500/50 shadow-[0_0_60px_-18px_rgba(245,158,11,0.6)]
             {% else %}border-slate-200 dark:border-slate-800 shadow-none{% endif %}">
@@ -129,7 +142,7 @@
         <h2 class="mt-1.5 font-mono text-xl font-semibold tracking-tight text-slate-500 sm:text-2xl">nothing loaded</h2>
         <p class="mt-1 text-[11px] text-slate-500">
           Under <span class="font-mono">--models-max 1</span> a backend holds one model and loads it on demand.
-          Send a request, or use Test prompt on the Containers page.
+          Send a request, or use Test prompt on the Engines page.
         </p>
         {% endif %}
       </div>
@@ -507,9 +520,9 @@
 {% if hero_others %}
 <div class="mt-3 flex flex-wrap gap-3">
   {% for o in hero_others %}
-  <a href="/containers"
-     class="flex min-w-0 flex-1 basis-56 items-center gap-2.5 rounded-2xl border border-slate-200 bg-white px-4 py-2.5
-            transition-colors hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-950 dark:hover:bg-slate-900"
+  <a href="/engines"
+     class="flex min-w-0 flex-1 basis-56 items-center gap-2.5 rounded-2xl border border-slate-200 ml-glass px-4 py-2.5
+            transition-colors hover:bg-slate-50/60 dark:border-slate-800 dark:hover:bg-slate-900/60"
      title="{{ o.backend }} is also holding a model{% if o.live %} and is generating right now{% elif o.asleep %}, asleep with its VRAM released until the next request{% endif %}. Click for the container view.">
     <span class="h-1.5 w-1.5 shrink-0 rounded-full
       {% if o.live %}bg-emerald-500{% elif o.asleep %}bg-sky-500{% else %}bg-slate-300 dark:bg-slate-600{% endif %}"></span>
@@ -531,3 +544,18 @@
   {% endfor %}
 </div>
 {% endif %}
+<script>
+  // The aurora behind the whole page follows this panel. The state lives on the
+  // rendered element (data-box-state above) so there is exactly one source of
+  // truth; this copies it onto <html>, which is what the CSS keys off. Runs on
+  // the first render and after every HTMX swap of this fragment - the hero is
+  // polled every 500 ms, so the weather is never more than a poll stale.
+  (function () {
+    var el = document.getElementById('hero-panel');
+    if (!el) return;
+    document.documentElement.dataset.boxState = el.dataset.boxState || 'idle';
+    // The aurora's intensity follows the box's actual throughput, so the wash brightens
+    // and dims with the work instead of flipping on a state word.
+    document.documentElement.style.setProperty('--ml-activity', el.dataset.activity || '0');
+  })();
+</script>

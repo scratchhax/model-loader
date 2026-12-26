@@ -10,6 +10,7 @@ from .. import strata as strata_engine
 from ..config import settings
 
 from .backends import (_effective_container_names, _extract_ports, auth_headers,
+                      backend_host,
                       discover_llama_containers, engine_for)
 from .dockerbase import _docker_client
 from .gpu import gpu_holders
@@ -59,7 +60,7 @@ def strata_metrics(name: str) -> dict | None:
             _, port = _extract_ports(attrs)
             if port is not None:
                 with httpx.Client(timeout=httpx.Timeout(2.0)) as c:
-                    r = c.get(f"http://{name}:{port}/metrics", headers=auth_headers(name))
+                    r = c.get(f"http://{backend_host(name)}:{port}/metrics", headers=auth_headers(name))
                 if r.status_code == 200:
                     val = r.json()
         except (NotFound, DockerException, httpx.HTTPError, ValueError):
@@ -79,7 +80,7 @@ def strata_model_ids(name: str) -> list[str]:
         if port is None:
             return []
         with httpx.Client(timeout=httpx.Timeout(3.0)) as c:
-            r = c.get(f"http://{name}:{port}/v1/models", headers=auth_headers(name))
+            r = c.get(f"http://{backend_host(name)}:{port}/v1/models", headers=auth_headers(name))
         if r.status_code != 200:
             return []
         return [str(m.get("id")) for m in (r.json() or {}).get("data") or [] if m.get("id")]
@@ -106,7 +107,7 @@ def _strata_control(name: str, path: str, timeout: float) -> tuple[bool, str]:
     _, port = _extract_ports(attrs)
     if port is None:
         return False, f"{name} exposes no API port"
-    url = f"http://{name}:{port}{path}"
+    url = f"http://{backend_host(name)}:{port}{path}"
     try:
         with httpx.Client(timeout=httpx.Timeout(timeout)) as c:
             r = c.post(url, headers={"Content-Type": "application/json", **auth_headers(name)},
@@ -152,7 +153,7 @@ def strata_loaded(name: str) -> bool | None:
         if port is None:
             return None
         with httpx.Client(timeout=httpx.Timeout(3.0)) as c:
-            r = c.get(f"http://{name}:{port}/health")
+            r = c.get(f"http://{backend_host(name)}:{port}/health")
         if r.status_code != 200:
             return None
         return bool((r.json() or {}).get("loaded"))
@@ -410,7 +411,7 @@ def vram_fit_chips(size_bytes: int, summary: dict | None = None) -> list[dict]:
     downloaded it (2026-11-12). Such a model gets the llama.cpp verdict on every backend, and
     the Strata chip carries a `note` saying why it is not streaming.
     """
-    from .. import hw, maya, strata_models
+    from .. import hw, strata_models
     gb = size_bytes / (1024 ** 3)
     moe = bool(((summary or {}).get("model") or {}).get("expert_count"))
     arch = ((summary or {}).get("arch") or "").strip().lower()
@@ -460,9 +461,6 @@ def vram_fit_chips(size_bytes: int, summary: dict | None = None) -> list[dict]:
             # why it does not rather than leave a bare oom next to the Strata name.
             note = (f"Strata runs only {strata_models.GGUF_ARCH} (Qwen3.8-Flash-Next) and cannot "
                     f"load this architecture ({arch or 'unknown'}), so it does not stream it.")
-            if arch == maya.GLM_GGUF_ARCH:
-                note += (" Maya is the engine for the GLM family, but it runs packs its own setup "
-                         "builds, not this file, and a GLM pack this size may not fit in RAM.")
             chip["note"] = note
         if verdict == "streams":
             # The honest denominator for a streaming verdict is the combined pool the

@@ -14,7 +14,7 @@
   {% for c in cards %}
   {% set pct = c.vram_pct %}
   {% set hot = pct >= 92 %}
-  <div class="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950/95 px-4 py-3 text-slate-800 dark:text-slate-200">
+  <div class="rounded-xl border border-slate-200 dark:border-slate-800 ml-glass px-4 py-3 text-slate-800 dark:text-slate-200">
 
     <div class="flex items-baseline justify-between gap-2">
       <div class="min-w-0">
@@ -143,7 +143,7 @@
   it is the same hue as the segment this row explains in the bar above, which is what makes the
   two readouts one readout.
 #}
-<div class="mt-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950/95 px-4 py-3 text-slate-800 dark:text-slate-200">
+<div class="mt-3 rounded-xl border border-slate-200 dark:border-slate-800 ml-glass px-4 py-3 text-slate-800 dark:text-slate-200">
   <div class="flex items-baseline justify-between gap-2">
     <h4 class="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500 dark:text-slate-400">
       {{ icon('cpu', 12) }} on the cards
@@ -254,7 +254,7 @@
 </div>
 {% endif %}
 {% else %}
-<div class="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950/95 px-4 py-6 text-center text-[11px] text-slate-500">
+<div class="rounded-xl border border-slate-200 dark:border-slate-800 ml-glass px-4 py-6 text-center text-[11px] text-slate-500">
   {# A switch in progress is said even with no readings: this is the one panel that shows it, and
      the cards are typically empty exactly while one engine hands them to another. #}
   {% if engine_switch and engine_switch.phase and engine_switch.phase not in ('done', '') %}

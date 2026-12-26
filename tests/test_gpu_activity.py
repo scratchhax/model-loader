@@ -20,7 +20,7 @@ GLADOS = {
     "gpus": [
         {"index": 0, "bus": "00000000:01:00.0", "name": "NVIDIA GeForce RTX 5070",
          "mem_used_mib": 11716, "mem_total_mib": 12227, "util_pct": 37, "power_w": 120,
-         "power_cap_w": 175, "temp_c": 57, "fan_pct": 30},
+         "power_cap_w": 175, "temp_c": 57, "fan_pct": 30, "mem_busy_pct": 34},
         {"index": 1, "bus": "00000000:08:00.0", "name": "NVIDIA GeForce RTX 5070",
          "mem_used_mib": 7828, "mem_total_mib": 12227, "util_pct": 0, "power_w": 1,
          "power_cap_w": 175, "temp_c": 52, "fan_pct": 0},
@@ -203,9 +203,11 @@ class TestCurve:
 
 
 def _wire(monkeypatch, comfy=None):
+    # mem_busy_pct is the card's own VRAM-controller busy %: 34 here so the diagram's wording
+    # ("vram busy 34%") can be pinned against a card that reports it.
     backend_card = hw.GpuCard(index=0, name="NVIDIA GeForce RTX 5070", util_pct=37,
                               vram_used_gb=11.44, vram_total_gb=11.94, temp_c=57,
-                              power_w=120, bus="00000000:01:00.0")
+                              power_w=120, bus="00000000:01:00.0", mem_busy_pct=34)
     st = SimpleNamespace(ok=True, gpu=SimpleNamespace(cards=[backend_card]))
     monkeypatch.setattr(overview.services, "_effective_container_names", lambda: ["llama-gpu0"])
     monkeypatch.setattr(overview.hw, "stats_for", lambda n: st)
@@ -222,6 +224,26 @@ def _wire(monkeypatch, comfy=None):
     monkeypatch.setattr(overview.services, "gpu_engines", lambda: [], raising=False)
     monkeypatch.setattr(ga, "comfy_status", lambda c: comfy or ga.parse_comfy({"jobs": []}, DONE))
     monkeypatch.setattr(ga, "timeline", lambda i: [])
+    # The machine diagram reads the box's own telemetry; stubbed to still numbers so its
+    # payload and pulse-rate math can be characterized without /proc, docker or wall clock.
+    monkeypatch.setattr(overview.hw, "host_load", lambda: {
+        "load1": 1.5, "load5": 1.0, "load15": 0.8, "cores": 16, "pct": 9.4, "ok": True})
+    monkeypatch.setattr(overview.hw, "host_ram_gb", lambda: 64.0)
+    monkeypatch.setattr(overview.hw, "host_ram_available_gb", lambda: 40.0)
+    monkeypatch.setattr(overview.hw, "strata_arena_gb", lambda: 0.0)
+    monkeypatch.setattr(overview.hw, "disk_io_rates", lambda: {
+        "read_mbps": 12.0, "write_mbps": 3.0, "iops": 40.0, "device": "nvme0n1",
+        "devices": ["nvme0n1"],
+        "units": [{"name": "nvme0n1", "read_mbps": 12.0, "write_mbps": 3.0, "iops": 40.0}]})
+    monkeypatch.setattr(overview.hw, "host_mem_io_rates", lambda: {
+        "read_mbps": 3.0, "write_mbps": 0.4})
+    # One gigabit NIC at rest-ish numbers: without this the payload tests would read THIS box's
+    # real interface counters and every rate pin below would be a race with the network.
+    monkeypatch.setattr(overview.hw, "net_io_rates", lambda: {
+        "rx_mbps": 8.4, "tx_mbps": 1.25, "devices": ["enp9s0"],
+        "units": [{"name": "enp9s0", "rx_mbps": 8.4, "tx_mbps": 1.25, "drops_s": 0.0,
+                   "speed_mbps": 1000.0, "state": "up"}]})
+    monkeypatch.setattr(overview.hw, "host_core_rates", lambda: [4.0, 91.0, 0.0, 55.0])
 
 
 LLM = {"llama-gpu0": {"model": "gemma-4-12b-it-IQ4_NL", "loading": False, "asleep": False,
@@ -258,16 +280,27 @@ class TestCardsContext:
         ring = p0["ring"][0]
         assert ring["offset"] == 0 and abs(ring["dash"] - (overview._RING_C * 11.43 / 11.94 - 2)) < 0.5
 
-    def test_renders(self, monkeypatch):
+    def test_the_cards_kept_their_remainder(self, monkeypatch):
+        """The panels moved to /machine (the topology box); what /cards keeps is everything
+        that was never about one card: the stopped tenants and the engine switch."""
         _wire(monkeypatch, comfy=ga.parse_comfy(ACTIVE, DONE))
         ctx = overview._cards_context(LLM)
-        # The app's own environment: the cards colour compute with its heat() global.
         from app.web import templates
         html = templates.env.get_template("_cards.html").render(**ctx, parked_engines=set())
-        assert "GPU 0" in html and "GPU 1" in html
-        assert "64 tok/s" in html and "rendering" in html and "2 queued" in html
-        assert "<img" not in html                         # no thumbnails: they blinked on every poll
+        assert "gpu-panel-" not in html and "64 tok/s" not in html
         assert "quinn-train" in html and "restore" in html
+
+    def test_the_machine_renders_the_cards_and_their_tenants(self, monkeypatch):
+        _wire(monkeypatch, comfy=ga.parse_comfy(ACTIVE, DONE))
+        from app.web import templates
+        html = templates.env.get_template(
+            "_machine.html").render(**overview._machine_payload(LLM))
+        assert "The machine" in html
+        assert "GPU 0" in html and "GPU 1" in html          # the panels' identity survives
+        assert "RTX 5070" in html                            # vendor prefix stripped, name kept
+        assert "64 tok/s" in html                            # the llm tenant's chip
+        assert "rendering" in html and "+2 queued" in html   # the comfy tenant's chip
+        assert "<img" not in html                            # no thumbnails: they blinked on every poll
 
     # An engine switch, said above the cards (2026-10-30: a DeepSeek -> Qwen switch spent ~3 min on
     # an unload and 7.5 min loading, and the page looked idle throughout).
@@ -283,8 +316,9 @@ class TestCardsContext:
                                                "msg": "strata-ds unloads once any answer in progress finishes"}, 1095.0)
         assert 'id="engine-switch-banner"' in html and "Switching to Strata" in html
         assert "waiting for the current answer to finish, then unloading" in html and "1:35" in html
-        assert "switching to Strata" in html                            # the cards say so too
-        assert 'dark:text-slate-400">idle</div>' not in html            # not the idle headline
+        # The banner is the only place a switch is spoken now: the panels used to carry an
+        # "switching to X" headline of their own, and the machine diagram does not.
+        assert "gpu-panel-" not in html and "switching to Strata" not in html
 
     def test_loading_and_failure(self, monkeypatch):
         html = self._switch_html(monkeypatch, {"engine": "deepseek", "phase": "loading", "t0": 0.0,

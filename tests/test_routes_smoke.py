@@ -32,7 +32,7 @@ def web(tmp_path, monkeypatch):
 
     Docker is stubbed at from_env (the one seam every module shares), the hw sampler thread is
     switched off, and the three HF network calls the search pages make are stubbed to canned
-    answers. Startup still runs for real: db.init, router tables, prompt seeds.
+    answers. Startup still runs for real: db.init, router tables.
     """
     models = tmp_path / "models"
     models.mkdir()
@@ -74,10 +74,9 @@ PAGES = [
     ("/settings", "Settings"),
     ("/search", "Search Hugging Face"),
     ("/downloads", "Downloads"),
-    ("/config", "models.ini"),
-    ("/containers", ">Containers</h1>"),
-    ("/prompts", "Prompt library"),
-    ("/benchmark", "Model Loader"),
+    ("/engines/llama", "models.ini"),
+    ("/engines", ">Engines</h1>"),
+    ("/reports", ">Reports</h1>"),
 ]
 
 
@@ -104,8 +103,41 @@ def test_palette_json(web):
     assert isinstance(r.json(), dict)
 
 
+def test_nav_badge_counts_downloads_in_flight(web, monkeypatch):
+    # The chip is computed per render from the in-memory job list: queued or downloading
+    # counts, finished does not. Monkeypatched because the singleton manager carries whatever
+    # earlier tests in the session queued.
+    import re
+    from types import SimpleNamespace
+    from app.downloader import manager
+    monkeypatch.setattr(manager, "snapshot", lambda: [])
+    assert 'id="nav-dl-badge"' not in web.get("/").text
+    monkeypatch.setattr(manager, "snapshot",
+                        lambda: [SimpleNamespace(status="downloading"),
+                                 SimpleNamespace(status="queued"),
+                                 SimpleNamespace(status="done")])
+    html = web.get("/").text
+    assert re.search(r'id="nav-dl-badge"[^>]*>2</span>', html)
+    assert "2 downloads in flight" in html
+    # The More menu renders its own copy of every tab, so the chip is in both; the menu's has
+    # no id (ids must stay unique) but carries the same class.
+    assert html.count('class="nav-dl-badge') == 2
+
+
 def test_classic_dashboard_is_gone(web):
     assert web.get("/classic").status_code == 404
+
+
+@pytest.mark.parametrize("url", ["/maya", "/benchmark", "/prompts"])
+def test_v2_removals_are_gone(web, url):
+    # Maya, the benchmark and the prompt library were removed in v2; their URLs 404 rather
+    # than redirect, because nothing they pointed at still exists.
+    assert web.get(url).status_code == 404
+
+
+def test_header_shows_the_v2_marker(web):
+    # v2 runs beside the live v1 container, so the header says which instance you are on.
+    assert ">v2</span>" in web.get("/").text
 
 
 def test_model_detail_unknown_file_is_404(web):
@@ -123,32 +155,25 @@ def test_search_repo_page_groups_stubbed_files(web):
 
 
 def test_config_section_edit_redirects_without_hx(web):
-    r = web.get("/config/section/voice/edit", allow_redirects=False)
-    assert r.status_code == 303 and r.headers["location"].startswith("/config?edit=voice")
+    r = web.get("/engines/llama/section/voice/edit", allow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"].startswith("/engines/llama?edit=voice")
 
 
 def test_config_section_edit_unknown_is_404(web):
-    r = web.get("/config/section/ghost/edit", headers={"HX-Request": "true"})
+    r = web.get("/engines/llama/section/ghost/edit", headers={"HX-Request": "true"})
     assert r.status_code == 404
 
 
 def test_config_section_edit_form_for_seeded_section(web):
     ini.upsert_section("voice", {"model": "/models/voice/x.gguf", "alias": "voice"}, "")
-    r = web.get("/config/section/voice/edit", headers={"HX-Request": "true"})
+    r = web.get("/engines/llama/section/voice/edit", headers={"HX-Request": "true"})
     assert r.status_code == 200 and "<form" in r.text
 
 
 def test_autoconfig_panel_without_gguf(web):
     ini.upsert_section("voice", {"model": "/models/voice/x.gguf"}, "")
-    r = web.get("/config/section/voice/autoconfig")
+    r = web.get("/engines/llama/section/voice/autoconfig")
     assert r.status_code == 200 and "No GGUF found" in r.text
-
-
-def test_prompts_body_roundtrip_and_404(web):
-    pid = db.add_prompt("smoke", "say hi")
-    r = web.get(f"/prompts/{pid}/body")
-    assert r.status_code == 200 and r.text == "say hi"
-    assert web.get("/prompts/999999/body").status_code == 404
 
 
 def test_container_subroutes_degrade_without_docker(web):
@@ -175,6 +200,17 @@ def test_readonly_guard_blocks_posts_but_not_gets(web, monkeypatch):
     r = web.post("/downloads/clear")
     assert r.status_code == 403 and "read-only" in r.json()["detail"]
     assert web.get("/").status_code == 200
+
+
+def test_readonly_guard_answers_htmx_posts_with_a_chip(web, monkeypatch):
+    # HTMX swaps on 2xx only, so a bare 403 made a refused button look dead: click, and
+    # nothing visibly happens - a Strata quant that "does not download" with no explanation.
+    # htmx requests get the app's blocked chip instead, reason in the tooltip.
+    monkeypatch.setattr(settings, "router_readonly", True)
+    r = web.post("/strata/install", headers={"HX-Request": "true"})
+    assert r.status_code == 200
+    assert "Blocked: read-only instance" in r.text
+    assert "read-only instance: the live Model Loader owns this action" in r.text
 
 
 def test_slow_requests_are_logged(web, monkeypatch, capsys):  # noqa: F811

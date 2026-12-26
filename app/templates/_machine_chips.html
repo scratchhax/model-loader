@@ -1,0 +1,44 @@
+{% from "_kinds.html" import kind_bg %}
+{#
+  One chip per tenant a card holds: the card panels' rows condensed to the two facts a
+  glance needs - WHO is on the card and WHAT it is doing right now. The full rows (per-card
+  gigabytes, compute shares, eject history) live on the Engines pages; the eject button
+  stays here, because ejecting is something you do while watching.
+
+  Rendered by the machine fragment on first paint AND by /machine/data on every poll, so
+  the chips never come from two places: the server renders this one template and hands the
+  string to the browser, which swaps it in whole.
+#}
+{% if not panel.rows %}
+<span class="text-[10px] text-slate-400 dark:text-slate-500">nothing resident</span>
+{% endif %}
+{% for r in panel.rows %}
+<div class="flex items-center gap-1.5 rounded-md border border-slate-200/80 dark:border-slate-700/60 bg-white/50 dark:bg-slate-900/40 px-1.5 py-0.5">
+  <span class="h-1.5 w-1.5 shrink-0 rounded-sm {{ kind_bg(r.kind) }}" title="{{ r.kind }} tenant"></span>
+  <span class="max-w-[7.5rem] truncate font-mono text-[10px] text-slate-600 dark:text-slate-300"
+        title="{{ r.label }}{% if r.gb %} · {{ '%.2f' % r.gb }} GB on this card{% endif %}">{{ r.label }}</span>
+  {% if r.llm %}
+    {% set l = r.llm %}
+    <span class="max-w-[8rem] truncate font-mono text-[10px] text-slate-500 dark:text-slate-400"
+          title="{{ l.model or 'no model' }}">{{ l.model or 'no model' }}</span>
+    {% if l.loading %}<span class="text-[10px] text-amber-600 dark:text-amber-400">loading</span>
+    {% elif l.asleep %}<span class="text-[10px] text-sky-600 dark:text-sky-400">asleep</span>
+    {% elif l.state == 'generating' %}<span class="text-[10px] tabular-nums text-emerald-600 dark:text-emerald-400">{{ '%.0f' % l.tps }} tok/s</span>{% if l.slots_busy > 1 %}<span class="text-[10px] text-slate-400">×{{ l.slots_busy }}</span>{% endif %}
+    {% elif l.state == 'prefill' %}<span class="text-[10px] tabular-nums text-sky-600 dark:text-sky-400">read {{ l.prefill_pct }}%</span>
+    {% else %}<span class="text-[10px] text-slate-400 dark:text-slate-500">idle</span>{% endif %}
+  {% elif r.comfy %}
+    {% set q = r.comfy %}
+    {% if not q.ok %}<span class="text-[10px] text-red-600 dark:text-red-400">API down</span>
+    {% elif q.busy %}<span class="text-[10px] tabular-nums text-emerald-600 dark:text-emerald-400">rendering {{ '%.0f' % q.elapsed_s }}s</span>{% if q.pending %}<span class="text-[10px] tabular-nums text-slate-500">+{{ q.pending }} queued</span>{% endif %}
+    {% elif q.last %}<span class="text-[10px] text-slate-400 dark:text-slate-500">idle · last {{ '%.0f' % q.last.duration_s }}s</span>
+    {% else %}<span class="text-[10px] text-slate-400 dark:text-slate-500">idle · no jobs</span>{% endif %}
+  {% else %}
+    <span class="text-[10px] {% if r.working %}text-slate-600 dark:text-slate-300{% else %}text-slate-400 dark:text-slate-500{% endif %}">{{ 'running kernels' if r.working else 'holding VRAM' }}</span>
+  {% endif %}
+  {% if r.eject %}
+  <button class="shrink-0 rounded bg-slate-200/80 dark:bg-slate-800 px-1 py-px text-[9px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-300 dark:hover:bg-slate-700"
+          hx-post="/gpu-tenants/{{ r.label }}/eject" hx-target="#gpu-tenant-toast" hx-swap="innerHTML"
+          title="Stops the container and returns its {{ '%.2f' % r.gb }} GB. It reloads its weights on restore.">eject</button>
+  {% endif %}
+</div>
+{% endfor %}

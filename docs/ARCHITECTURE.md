@@ -8,7 +8,7 @@
 - **Alpine.js** — small client-side interactions (tab switches, modals, clipboard).
 - **Tailwind CSS via CDN** — no build step. `theme.css` is a thin extension for one-off colors.
 - **docker SDK for Python** — container discovery, exec, stats.
-- **sqlite** — app-level state (HF token, prompts, download history, avatar cache, benchmark results including each response's text, and your per-model capability badges).
+- **sqlite** — app-level state (HF token, download history, avatar cache, the router's request log and its retention rollups, and your per-model capability badges).
 
 Everything ships as one Docker image. Deps in `requirements.txt` are pinned. Python 3.12 slim base.
 
@@ -21,6 +21,9 @@ app/
   router_api.py       The :8086 inference router: a second FastAPI app in the same image,
                       run as its own uvicorn process (engine aliases, ranking, auto-switch,
                       request log and its retention tiers).
+  reports.py          The Reports page's arithmetic: windows, history queries, chart geometry,
+                      per-engine/per-model breakdowns. Pure logic over sqlite; the routes are
+                      routers/reports.py.
   narrate.py          The status lines streamed while a switch brings an engine up.
   engine_registry.py  Every engine declared once: readiness check, timeout, parking, colour.
   engine_controls.py  The per-engine routing row shared by the Router tab and engine pages.
@@ -37,7 +40,7 @@ app/
   ini.py              models.ini schema (98 fields, 10 tiers) + parser + writer.
   downloader.py       Range download engine (1 stream by default, up to 8), SHA-256 check,
                       sqlite-backed job history, resume after a restart.
-  db.py               Sqlite prefs, benchmark results, badges (schema inline in init()).
+  db.py               Sqlite prefs, router request log, badges (schema inline in init()).
   migrate_layout.py   One-shot: flat GGUF layout -> per-model-subdir + absolute paths.
   config.py           pydantic-settings for env vars.
   utils.py            Small helpers (size formatting, stem parsing, etc.).
@@ -55,7 +58,7 @@ app/
 ### On page render
 
 - Every page extends `base.html`, which includes the nav, palette (for Cmd-K), and Tailwind CDN link.
-- Long-polling pages (`/containers`, `/downloads`) use `hx-get` with `hx-trigger="every 2s"` to swap in fresh partials without a full reload.
+- Long-polling pages (`/engines`, `/downloads`) use `hx-get` with `hx-trigger="every 2s"` to swap in fresh partials without a full reload.
 - Cards remember DOM identity so animations don't restart on each poll.
 
 ### On download
@@ -68,7 +71,7 @@ app/
 
 ### On config save
 
-1. Form POST hits `POST /config/section/{name}`.
+1. Form POST hits `POST /engines/llama/section/{name}`.
 2. `ini.py` reads current `models.ini`, updates the named section, writes atomically via `os.replace()`.
 3. Before overwriting, current file is copied to `models.ini.bak-<timestamp>`. Only the 10 newest backups are kept.
 
@@ -88,6 +91,13 @@ The same `docker exec` channel drives three more OpenWebUI features:
 - **Vision capability** (`model.meta.capabilities.vision`). Unlike the config table, `model` is ordinary application data read per request, so this needs no restart. The flag is derived from the projector's own metadata rather than the mere presence of an `mmproj`, because llama.cpp uses that same slot for audio encoders.
 
 ## Design choices worth calling out
+
+### v2: fewer tabs, same URLs that matter
+
+v2 is built to run BESIDE the live v1 container, not replace it in place, so the nav was consolidated rather than the API churned:
+
+- **One nav item per thing you go TO.** Containers, models.ini and the Strata management page folded into an Engines umbrella (`/engines`, `/engines/llama`, `/engines/strata`); the Router tab's statistics moved to a Reports page (`/reports`) and the Router keeps only its controls. Search is one page with an engine filter instead of two pages. Maya, the Benchmark and the Prompts library are gone outright.
+- **Old page URLs 308.** `/config*`, `/containers` and `/strata/models` redirect to the new pages (308, so a stale POST keeps its method and body); the redirect routes live at the bottom of the module that used to own the URLs. Per-backend endpoints (`/containers/{name}/...`) and the whole `/api/v1/*` JSON API kept their URLs — bookmarks, dashboards and scripts see no change.
 
 ### One directory per model
 
@@ -113,7 +123,7 @@ See "On OpenWebUI reconcile" above. Writing directly to `webui.db` is the only w
 
 ### Autoconfig is a suggestion, not an action
 
-The Config page shows Autoconfig's recommendation in a panel, but doesn't apply it — you manually save the form, so you can pull it up for reference without anything reaching `models.ini`.
+The models.ini page (Engines → llama.cpp) shows Autoconfig's recommendation in a panel, but doesn't apply it — you manually save the form, so you can pull it up for reference without anything reaching `models.ini`.
 
 Once you do press Fill, though, it is **destructive within its declared domain**: `AUTOCONFIG_DOMAIN` lists every key Autoconfig has an opinion about, and Fill clears the ones it wants unset as well as writing the ones it has values for. That is deliberate — the alternative left stale placement keys behind that Save then wrote straight back — but it means a hand-tuned value inside the domain will be cleared. Keys outside the domain are never touched. See `docs/AUTOCONFIG.md`.
 

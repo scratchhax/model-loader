@@ -29,7 +29,7 @@
       {{ help_icon(f.help) }}
     </label>
     {% if f.kind == 'select' %}
-      <select name="fld_{{ f.key }}" class="mt-1 w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1.5 text-sm">
+      <select name="fld_{{ f.key }}" class="mt-1 w-full rounded-md border border-slate-300 dark:border-slate-700 ml-glass px-2 py-1.5 text-sm">
         {% for c in f.choices %}
         <option value="{{ c }}" {% if v == c %}selected{% endif %}>{{ c or '(unset)' }}</option>
         {% endfor %}
@@ -41,23 +41,23 @@
       </label>
     {% elif f.kind == 'int' %}
       <input type="text" inputmode="numeric" name="fld_{{ f.key }}" value="{{ v }}" placeholder="{{ f.placeholder }}"
-             class="mt-1 w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1.5 text-sm font-mono">
+             class="mt-1 w-full rounded-md border border-slate-300 dark:border-slate-700 ml-glass px-2 py-1.5 text-sm font-mono">
     {% else %}
       <input type="text" name="fld_{{ f.key }}" value="{{ v }}" placeholder="{{ f.placeholder }}"
-             class="mt-1 w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1.5 text-sm font-mono">
+             class="mt-1 w-full rounded-md border border-slate-300 dark:border-slate-700 ml-glass px-2 py-1.5 text-sm font-mono">
     {% endif %}
   </div>
 {% endmacro %}
 
-<form hx-post="/config/section/{{ section_name }}" hx-target="#section-list" hx-swap="innerHTML"
-      class="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-5">
+<form hx-post="/engines/llama/section/{{ section_name }}" hx-target="#section-list" hx-swap="innerHTML"
+      class="rounded-xl border border-slate-200 dark:border-slate-800 ml-glass p-5 space-y-5">
   <div class="flex items-baseline justify-between gap-3">
     <h2 class="text-base font-semibold">
       {% if mode == 'new' %}New section {% else %}Editing {% endif %}<span class="font-mono">[{{ section_name }}]</span>
     </h2>
     <div class="flex items-center gap-3 text-xs">
       <button type="button"
-              hx-get="/config/section/{{ section_name }}/autoconfig"
+              hx-get="/engines/llama/section/{{ section_name }}/autoconfig"
               hx-target="#autoconfig-slot"
               hx-swap="innerHTML"
               hx-indicator="#autoconfig-ind"
@@ -70,11 +70,11 @@
         <summary class="inline-flex items-center gap-1 cursor-pointer rounded-md border border-slate-300 dark:border-slate-700 px-2.5 py-1 hover:bg-slate-50 dark:hover:bg-slate-800 list-none">
           {{ icon('pencil', 12) }} Rename
         </summary>
-        <form hx-post="/config/section/{{ section_name }}/rename"
+        <form hx-post="/engines/llama/section/{{ section_name }}/rename"
               hx-confirm="Rename [{{ section_name }}]? This changes the model id that OpenWebUI and any API client use."
-              class="absolute right-0 z-20 mt-1 w-80 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-2 shadow-card-lg">
+              class="absolute right-0 z-20 mt-1 w-80 rounded-md border border-slate-200 dark:border-slate-700 ml-glass p-2 shadow-card-lg">
           <input type="text" name="new_name" value="{{ section_name }}" required
-                 class="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1 text-xs font-mono">
+                 class="w-full rounded-md border border-slate-300 dark:border-slate-700 ml-glass px-2 py-1 text-xs font-mono">
           <div class="mt-1.5 flex items-center gap-2">
             <button type="submit" class="rounded-md bg-sky-600 hover:bg-sky-500 text-white px-2.5 py-1 text-xs font-medium">Rename</button>
             <span class="text-[10px] text-slate-500 dark:text-slate-400">
@@ -83,12 +83,12 @@
           </div>
         </form>
       </details>
-      <a hx-get="/config/section/{{ section_name }}/edit?reset=1"
+      <a hx-get="/engines/llama/section/{{ section_name }}/edit?reset=1"
          hx-target="#section-list" hx-swap="innerHTML"
          hx-confirm="Reset all fields to GGUF-derived defaults? Nothing saves until you click Save."
          class="inline-flex items-center gap-1 cursor-pointer rounded-md border border-slate-300 dark:border-slate-700 px-2.5 py-1 hover:bg-slate-50 dark:hover:bg-slate-800">{{ icon('sparkles', 12) }} Reset to GGUF defaults</a>
       {% endif %}
-      <a href="/config" class="text-slate-500 dark:text-slate-400 hover:underline">Cancel</a>
+      <a href="/engines/llama" class="text-slate-500 dark:text-slate-400 hover:underline">Cancel</a>
     </div>
   </div>
 
@@ -142,11 +142,11 @@
   <div>
     <label class="block text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Extras (raw <span class="font-mono normal-case">key = value</span> lines)</label>
     <textarea name="extras" rows="4" placeholder="Passed through untouched. Overrides form fields with the same key."
-              class="mt-1 w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1.5 text-sm font-mono">{{ extras_text }}</textarea>
+              class="mt-1 w-full rounded-md border border-slate-300 dark:border-slate-700 ml-glass px-2 py-1.5 text-sm font-mono">{{ extras_text }}</textarea>
   </div>
 
   <div class="flex items-center gap-2">
     <button class="rounded-md bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 px-4 py-2 text-sm font-medium">Save</button>
-    <a href="/config" class="rounded-md border border-slate-300 dark:border-slate-700 px-4 py-2 text-sm">Cancel</a>
+    <a href="/engines/llama" class="rounded-md border border-slate-300 dark:border-slate-700 px-4 py-2 text-sm">Cancel</a>
   </div>
 </form>

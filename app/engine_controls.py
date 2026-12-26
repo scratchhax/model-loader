@@ -1,14 +1,13 @@
 """The routing controls each engine gets: pin, what runs next, auto-switch.
 
 Built here, not in main.py, because three pages show them: the Router tab (every engine) and each
-engine's own settings page (Strata, Maya, models.ini for llama), all through _engine_row.html.
-Blocking (docker, Maya's configs, install configs on disk), so callers run it in a thread.
+engine's own settings page (Strata, models.ini for llama), all through _engine_row.html.
+Blocking (docker, install configs on disk), so callers run it in a thread.
 """
 
 from __future__ import annotations
 
-from . import maya as maya_engine
-from . import router_api, services, strata_models
+from . import router_api, strata_models
 
 
 def strata_choices() -> list[tuple[str, str]]:
@@ -71,22 +70,7 @@ def rows_context(bs: list[dict]) -> dict:
     unloaded = set(router_api.unloaded_sections([m for m, _ in per_engine.get("llama", [])]))
     per_engine["llama"] += [(n, n) for n in sorted(unloaded)]
     per_engine["strata"] = strata_choices()
-    # Maya's list is its INSTALLED models, read from its config volume, so it is there while the
-    # container is stopped - which, the engines taking turns, is most of the time you look.
-    # Falls back to whatever a running Maya advertises if the configs cannot be read.
-    maya_choices = maya_engine.choices(services._docker_client())
-    if maya_choices:
-        per_engine["maya"] = maya_choices
     defaults = {e: router_api.default_for(e) for e in router_api.ENGINES}
-    # Maya's row shows what it WILL serve: the model of the config its compose command names.
-    # router.default.maya was never read by anything, so a choice there was a no-op.
-    maya_run_config = maya_engine.run_config_name(services._docker_client())
-    maya_runs = next((r["model"] for r in maya_engine.installed(services._docker_client())
-                      if r["file"] == maya_run_config), "")
-    if maya_runs:
-        defaults["maya"] = maya_runs
-    elif len(per_engine.get("maya", [])) == 1:
-        defaults["maya"] = per_engine["maya"][0][0]
     # Strata's row, likewise: the install strata.env names (the Strata tab can change it), not a
     # stored router.default.strata.
     strata_next = strata_router._strata_selected_tag(strata_models.read_selection(strata_router.STRATA_ENV_FILE))
@@ -97,7 +81,6 @@ def rows_context(bs: list[dict]) -> dict:
         "per_engine": per_engine,
         "unloaded": unloaded,
         "defaults": defaults,
-        "maya_run_config": maya_run_config,
         "pins": {e: router_api.pinned_backend(e) for e in router_api.ENGINES},
         "autoswitch": {e: router_api.autoswitch_enabled(e) for e in router_api.ENGINES},
         "autoswitch_dwell": int(router_api.dwell_s()),

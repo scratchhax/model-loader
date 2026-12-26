@@ -10,7 +10,7 @@ Two kinds of thing are left out on purpose:
     runs) and layout hints. Those are dropped; the numbers they were drawn from are in
     /api/v1/series as raw (timestamp, value) pairs, which is what another app can actually use.
   * Anything that is configuration rather than state, or could carry a secret: Open WebUI's
-    connection list, the prompt library's bodies, a download's URL and paths.
+    connection list, a download's URL and paths.
 
 GET only, so neither the read-only guard nor the same-site guard is in the way.
 """
@@ -28,14 +28,12 @@ from pathlib import Path
 
 from fastapi import APIRouter
 
-from .. import bench, db, energy, gpu_activity, hw, ini, router_api, services, updates
+from .. import db, energy, gpu_activity, hw, ini, reports, router_api, services, updates
 from ..config import settings
 from ..downloader import manager
 from . import containers as containers_page
-from . import maya as maya_page
 from . import models as models_page
 from . import overview, power
-from . import router_tab
 
 router = APIRouter(prefix="/api/v1")
 
@@ -45,7 +43,7 @@ API_VERSION = 1
 _DRAWN_SUFFIXES = ("_spark", "_curve")
 _DRAWN_KEYS = frozenset({"spark", "ring", "ring_c", "request", "slot_density", "slot_columns",
                          "search", "sort_bytes", "count_bytes"})
-# The Containers page's per-backend sparklines, whose names are too generic to drop everywhere
+# The Engines page's per-backend sparklines, whose names are too generic to drop everywhere
 # (HistoryPoint has a gpu_util FIELD); removed from that one dict instead.
 _PERF_DRAWN = ("gpu_util", "vram", "cpu", "mem")
 
@@ -160,8 +158,8 @@ def index() -> dict:
         "/api/v1/status", "/api/v1/hero", "/api/v1/cards", "/api/v1/strip", "/api/v1/box",
         "/api/v1/series", "/api/v1/router?range=24h|7d|30d|90d|1y|all", "/api/v1/energy",
         "/api/v1/containers",
-        "/api/v1/downloads", "/api/v1/models", "/api/v1/benchmarks",
-        "/api/v1/benchmarks/{run_id}", "/api/v1/updates", "/api/v1/maya",
+        "/api/v1/downloads", "/api/v1/models",
+        "/api/v1/updates",
         "/api/v1/engines/switch"]}
 
 
@@ -252,7 +250,7 @@ async def energy_stats() -> dict:
             s = energy.summary(now, window_s=secs)
             wins[key] = {k: s[k] for k in ("box_wh", "box_metered_s", "box_coverage",
                                            "routed_wh", "routed_n", "requests")}
-        convs = router_tab._router_conversations(now - 86400.0, limit=15)
+        convs = reports.conversations(now - 86400.0, limit=15)
         return {"now_w": energy.summary(now)["now_w"], "windows": wins,
                 "days": energy.box_days(30, now),
                 "by_model_24h": energy.by_model(now - 86400.0),
@@ -269,23 +267,27 @@ async def energy_stats() -> dict:
 
 @router.get("/router")
 async def router_stats(range: str = "24h") -> dict:
-    """The Router tab: totals, bucketed activity, conversations and recent requests."""
-    since = router_tab._router_since(range)
+    """The routed traffic: totals, bucketed activity, conversations and recent requests.
+
+    The HTML moved to the Reports tab in v2; this endpoint's shape is unchanged, and the
+    queries now live in app.reports beside the page that renders them.
+    """
+    since = reports.since_for(range)
 
     def build() -> dict:
         return {"range": range, "since": since,
                 "recording": db.get_setting("router.record", "1") != "0",
                 "totals": router_api.totals(since),
                 "series": router_api.series(since),
-                "conversations": router_tab._router_conversations(since),
-                "requests": router_tab._router_rows(since),
+                "conversations": reports.conversations(since),
+                "requests": reports.rows(since),
                 "retention": router_api.retention_state()}
     return jsonable(await asyncio.to_thread(build))
 
 
 @router.get("/containers")
 async def containers() -> dict:
-    """The Containers page: every backend, its live stats and the current readings behind its
+    """The Engines page: every backend, its live stats and the current readings behind its
     sparklines. Open WebUI's connection state is not included (it holds API keys)."""
     backends = await services.snapshot_llama_backends()
     try:
@@ -340,32 +342,12 @@ async def models() -> dict:
     return jsonable(await asyncio.to_thread(build))
 
 
-@router.get("/benchmarks")
-def benchmarks(limit: int = 15) -> dict:
-    return jsonable({"job": bench.state(), "runs": db.bench_runs(limit=max(1, min(limit, 200)))})
-
-
-@router.get("/benchmarks/{run_id}")
-def benchmark_run(run_id: int) -> dict:
-    run = db.bench_run(run_id)
-    if run is None:
-        return {"run": None}
-    return jsonable({"run": run, "variants": db.bench_variants(run_id),
-                     "results": db.bench_results(run_id)})
-
-
 @router.get("/updates")
 def engine_updates() -> dict:
     """The engine-updates card: installed against latest, from the last check (no new check)."""
     state = updates.cached()
     return jsonable({"engines": state.get("engines") or [], "checked_at": state.get("checked_at"),
                      "checking": updates.in_progress()})
-
-
-@router.get("/maya")
-async def maya() -> dict:
-    state = await asyncio.to_thread(maya_page._maya_state)
-    return jsonable({k: v for k, v in state.items() if k not in ("tunables", "writable")})
 
 
 @router.get("/engines/switch")

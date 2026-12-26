@@ -1,10 +1,10 @@
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
-{% set active_nav = 'router' %}
-{% block title %}Conversation · Router{% endblock %}
+{% set active_nav = 'reports' %}
+{% block title %}Conversation · Reports{% endblock %}
 {% block content %}
 
-<a href="/router" class="text-xs text-slate-500 dark:text-slate-400 hover:underline">← Router</a>
+<a href="/reports" class="text-xs text-slate-500 dark:text-slate-400 hover:underline">← Reports</a>
 <h1 class="mt-1 text-xl font-semibold tracking-tight font-mono">{{ conv }}</h1>
 
 {% if not turns %}

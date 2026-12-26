@@ -53,6 +53,31 @@
     {% endif %}
   {% endfor %}
 {% endmacro %}
+{% macro install_action(g, repo_id) %}
+  {# Strata's action button: the tier installs whole, into a slot the engine names. "installed"
+     (YOU put this repo there) and "slot held by X" (somebody else did) are opposite facts and
+     get opposite words - the distinction the old inline quant chips carried. #}
+  {% if g.install.mine %}
+    <span class="shrink-0 inline-flex items-center gap-1 rounded-md bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 px-3 py-1.5 text-xs font-medium"
+          title="You installed this repo into this slot">
+      {{ icon('check', 12) }} installed
+    </span>
+  {% elif g.install.taken %}
+    <span class="shrink-0 inline-flex items-center rounded-md bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 px-3 py-1.5 text-xs font-medium cursor-not-allowed"
+          title="The slot this tier installs under is held by {{ g.install.holder }} — pick another tier">
+      slot held by {{ g.install.holder }}
+    </span>
+  {% else %}
+    <form hx-post="/strata/install" hx-swap="outerHTML" class="inline shrink-0">
+      <input type="hidden" name="repo_id" value="{{ repo_id }}">
+      <input type="hidden" name="family" value="{{ g.install.family }}">
+      <input type="hidden" name="model" value="{{ g.install.model }}">
+      <button class="inline-flex items-center gap-1.5 shrink-0 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-1.5 text-xs font-medium shadow-card">
+        {{ icon('download', 12) }} Install
+      </button>
+    </form>
+  {% endif %}
+{% endmacro %}
 
 {% if error %}
 <p class="mx-4 mb-4 rounded-md bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 px-3 py-2 text-sm">{{ error }}</p>
@@ -72,8 +97,12 @@
           {% if group.fit_chips %}<span>·</span>{{ fit_chips(group.fit_chips) }}{% endif %}
         </div>
         {{ est_chips(group.estimates, group.native_ctx) }}
+        {% for w in group.warnings | default([]) %}
+        <p class="mt-1.5 text-xs text-amber-700 dark:text-amber-400">{{ w }}</p>
+        {% endfor %}
       </div>
-      {% if foreign %}<span class="shrink-0 inline-flex items-center rounded-md bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 px-3 py-1.5 text-xs font-medium cursor-not-allowed" title="{{ foreign }}">Blocked</span>{% else %}
+      {% if engine == "strata" %}{{ install_action(group, repo_id) }}
+      {% elif foreign %}<span class="shrink-0 inline-flex items-center rounded-md bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 px-3 py-1.5 text-xs font-medium cursor-not-allowed" title="{{ foreign }}">Blocked</span>{% else %}
       <button hx-post="/download/multi"
               hx-vals='{"repo_id": "{{ repo_id }}", "shard_base": "{{ group.shard_base }}"}'
               hx-swap="outerHTML"
@@ -104,8 +133,12 @@
           {% if group.fit_chips %}<span>·</span>{{ fit_chips(group.fit_chips) }}{% endif %}
         </div>
         {{ est_chips(group.estimates, group.native_ctx) }}
+        {% for w in group.warnings | default([]) %}
+        <p class="mt-1.5 text-xs text-amber-700 dark:text-amber-400">{{ w }}</p>
+        {% endfor %}
       </div>
-      {% if foreign %}<span class="shrink-0 inline-flex items-center rounded-md bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 px-3 py-1.5 text-xs font-medium cursor-not-allowed" title="{{ foreign }}">Blocked</span>{% else %}
+      {% if engine == "strata" %}{{ install_action(group, repo_id) }}
+      {% elif foreign %}<span class="shrink-0 inline-flex items-center rounded-md bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 px-3 py-1.5 text-xs font-medium cursor-not-allowed" title="{{ foreign }}">Blocked</span>{% else %}
       <button hx-post="/download"
               hx-vals='{"repo_id": "{{ repo_id }}", "path": "{{ f.path }}", "size": {{ f.size }} }'
               hx-swap="outerHTML"
@@ -118,4 +151,10 @@
   </div>
   {% endfor %}
 </div>
+  {% if engine == "strata" %}
+  <p class="border-t border-slate-200 dark:border-slate-800 px-4 py-2 text-xs text-slate-500 dark:text-slate-400">
+    Sizes are the whole shard set. Anything already on disk with a matching content hash is
+    linked rather than downloaded, so the queued figure is often much smaller.
+  </p>
+  {% endif %}
 {% endif %}

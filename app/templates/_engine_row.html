@@ -1,6 +1,6 @@
 {# One engine's routing controls: which server, which model runs next, and auto-switch.
 
-   The Router tab shows one per engine; each engine's settings page (Strata, Maya, models.ini for
+   The Router tab shows one per engine; each engine's settings page (Strata, models.ini for
    llama) opens with its own, so an engine's controls are with the engine and look the same
    everywhere. Every form answers into itself (.form-note, or the auto-switch partial), so the row
    works wherever it is included.
@@ -28,12 +28,6 @@
           Strata serves whatever it started with and cannot load on demand, so the choice is one
           of the <strong>installed packs</strong> or finished downloads, and it applies on the
           next start — a statement of intent, not a switch.
-        {% elif e == 'maya' %}
-          {# One model per container, fixed by the config Maya's own setup wrote - so a default
-             here would be a control that does nothing. Say what does decide it instead. #}
-          Maya serves the model its config names; the choice is one of the
-          <strong>installed models</strong>. Installing another means running Maya's setup again
-          (see the maya service in docker-compose.yaml).
         {% elif e == 'deepseek' %}
           {# Its own container with one model in it, so the alias always means that model. #}
           DeepSeek runs the one model its container was set up with, on Strata's DeepSeek engine;
@@ -64,26 +58,19 @@
       <span class="form-note"></span>
     </form>
     {% endif %}
-    {# Maya starts the config its compose command names, so a choice here would be recorded and
-       never read. It is shown, so the row matches the other engines, and not offered. #}
-    {% set fixed = e == 'maya' %}
-    <form hx-post="/router/default" hx-target="find .form-note" hx-swap="innerHTML" class="flex min-w-0 max-w-full items-center gap-2"
-          {% if e == 'maya' %}title="Maya starts the model its compose command names (--config {{ maya_run_config or '?' }}); it is not chosen here."
-          {% elif fixed %}title="{{ e }} starts the model its compose command names; it is not chosen here."{% endif %}>
+    <form hx-post="/router/default" hx-target="find .form-note" hx-swap="innerHTML" class="flex min-w-0 max-w-full items-center gap-2">
       <input type="hidden" name="engine" value="{{ e }}">
-      <select name="model" {% if fixed %}disabled{% endif %} class="min-w-0 rounded-md border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2 py-1 text-xs max-w-[22rem]">
+      <select name="model" class="min-w-0 rounded-md border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2 py-1 text-xs max-w-[22rem]">
         <option value="">(none)</option>
         {# (value, label): for llama both are the model id; for Strata the value is the INSTALL
            TAG, because the choosable unit there is an installed pack rather than the one model
-           it happens to be serving. Maya's are its installed models, the same idea. #}
+           it happens to be serving. #}
         {% for val, label in per_engine.get(e, []) %}
         <option value="{{ val }}" {% if defaults.get(e) == val %}selected{% endif %}
-                {% if val in unloaded %}title="In models.ini but no running llama backend serves it — that backend was started before this section existed. Restart it (Containers page) to load."{% endif %}>{{ label }}{% if val in unloaded %} (not loaded){% endif %}</option>
+                {% if val in unloaded %}title="In models.ini but no running llama backend serves it — that backend was started before this section existed. Restart it (Engines page) to load."{% endif %}>{{ label }}{% if val in unloaded %} (not loaded){% endif %}</option>
         {% endfor %}
       </select>
-      {% if not fixed %}
       <button class="rounded-md border border-slate-300 dark:border-slate-600 px-2 py-1 text-xs hover:bg-slate-50 dark:hover:bg-slate-700">Set</button>
-      {% endif %}
       <span class="form-note"></span>
     </form>
     {# The one control on this page that moves hardware by itself, so it is labelled as what it

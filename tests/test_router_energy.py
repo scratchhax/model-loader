@@ -126,7 +126,7 @@ def test_an_old_database_gains_the_columns(tmp_path, monkeypatch):
 
 # ---------------------------------------------------------------- the pages
 
-def test_router_tab_and_conversation_show_energy(web):  # noqa: F811
+def test_reports_tab_and_conversation_show_energy(web):  # noqa: F811
     import time
     now = time.time()
     energy.add_sample(now - 200, 360.0)
@@ -136,9 +136,9 @@ def test_router_tab_and_conversation_show_energy(web):  # noqa: F811
         c.execute("UPDATE router_request SET energy_wh = 3.6")
     ra._record(ts=now - 20, conv="pi-run", engine="strata", model="m", status=200,
                completion_tokens=10, total_ms=1000)     # still being measured
-    page = web.get("/router").text
+    page = web.get("/reports").text
     assert ">Energy<" in page and "3.60 Wh" in page and "still being measured" in page
-    conv = web.get("/router/conversation/pi-run").text
+    conv = web.get("/router/conversation/pi-run").text   # the v1 URL redirects to /reports/...
     assert "3.60 Wh at the wall" in conv and "1 of 2 turns measured" in conv
 
 
@@ -149,8 +149,8 @@ def test_a_conversation_with_nothing_measured_says_so_not_zero(web):  # noqa: F8
                completion_tokens=5, total_ms=1000)
     with db._LOCK, db._conn() as c:
         c.execute("UPDATE router_request SET energy_wh = -1")
-    page = web.get("/router").text
-    row = page.split("/router/conversation/old-run")[1].split("</tr>")[0]
+    page = web.get("/reports").text
+    row = page.split("/reports/conversation/old-run")[1].split("</tr>")[0]
     assert "0.00 Wh" not in row and re.search(r"whitespace-nowrap\">—", row)
 
 

@@ -6,7 +6,7 @@ import os
 from datetime import datetime
 
 from fastapi import APIRouter, Form, Request
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from .. import db, engine_registry, fit, gpu_procs, hw, ini, services, vram_live
 from ..config import settings
@@ -61,16 +61,35 @@ def _perf_by_name() -> dict:
     return out
 
 
-@router.get("/containers", response_class=HTMLResponse)
-async def containers_page(request: Request) -> HTMLResponse:
+# The umbrella's management links: which engines have a page of their own under /engines.
+# DeepSeek has none - its knobs are the run config and the strata.env the Strata page writes,
+# and its container's card sits here like any other.
+_ENGINE_MANAGE = {"llama": "/engines/llama", "strata": "/engines/strata"}
+
+
+def _engine_groups(backends) -> list[dict]:
+    """The containers grouped under their engine, in engine_registry order.
+
+    Engines with no containers still get a group: "no containers" is information, not an empty
+    div, and the management link under it is how the page answers "where do I configure THIS
+    engine" for an engine whose container happens to be stopped or absent.
+    """
+    return [{"engine": name, "label": e.label,
+             "manage_url": _ENGINE_MANAGE.get(name, ""),
+             "backends": [b for b in backends if getattr(b, "engine", "llama") == name]}
+            for name, e in engine_registry.ENGINES.items()]
+
+
+@router.get("/engines", response_class=HTMLResponse)
+async def engines_page(request: Request) -> HTMLResponse:
     backends = await services.snapshot_llama_backends()
     try:
         ini_mtime = os.path.getmtime(settings.models_ini_path)
     except OSError:
         ini_mtime = 0.0
-    return templates.TemplateResponse("containers.html", {
+    return templates.TemplateResponse("engines.html", {
         "request": request, "backends": backends, "stats": _stats_by_name(), "perf": _perf_by_name(),
-        "prompts": db.list_prompts(),
+        "engine_groups": _engine_groups(backends),
         "openwebui": await asyncio.to_thread(services.openwebui_state),
         # Raw model ids a backend reports — what OpenWebUI's model_ids whitelist matches on.
         # Every llama backend serves the same models.ini, so the section names are the list.
@@ -80,6 +99,14 @@ async def containers_page(request: Request) -> HTMLResponse:
                       and ini_stale_since(b.started_at, ini_mtime)},
         "strata_pin": _strata_pin_state(backends),
     })
+
+
+@router.get("/containers", response_class=HTMLResponse, include_in_schema=False)
+def containers_v1_redirect() -> RedirectResponse:
+    """v1's Containers page URL: the page is the Engines umbrella in v2. The per-backend
+    endpoints under /containers/{name}/... keep their URLs - they are what the cards poll,
+    not navigation."""
+    return RedirectResponse("/engines", status_code=308)
 
 
 def ini_stale_since(started_at: str, ini_mtime: float) -> bool:
@@ -311,7 +338,7 @@ async def models_redownload(name: str = Form(...)) -> HTMLResponse:
     repo_id = info.get("repo_id") or ""
     parts = [(rel, rp) for rel, rp in (info.get("parts") or []) if rp]
     if not repo_id or "/" not in repo_id:
-        return _toast(False, f"no Hugging Face repo recorded for {name} — re-download it from Search HF")
+        return _toast(False, f"no Hugging Face repo recorded for {name} — re-download it from Search")
     if not parts:
         return _toast(False, f"could not work out which files in {repo_id} {name} came from; "
                              "run Check for updates first")
@@ -399,10 +426,10 @@ def gpu_tenant_power(name: str, action: str) -> HTMLResponse:
     measured ~10 s against ~5, which is a trade worth making for something ejected precisely
     because it is not being used.
 
-    Refuses to touch a llama backend: those are the router's, and the Containers page owns them.
+    Refuses to touch a llama backend: those are the router's, and the Engines page owns them.
     """
     if name in set(services._effective_container_names()):
-        return _toast(False, f"{name} is a llama backend - use the Containers page")
+        return _toast(False, f"{name} is a llama backend - use the Engines page")
     if action not in ("eject", "restore"):
         return _toast(False, f"unknown action {action}")
     ok, msg = gpu_procs.set_container_running(name, start=(action == "restore"))

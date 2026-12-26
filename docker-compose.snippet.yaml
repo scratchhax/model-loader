@@ -22,3 +22,10 @@
       - ./models:/models
       - ./model_loader_data:/data          # sqlite prefs, avatar cache, HF token
       - /var/run/docker.sock:/var/run/docker.sock  # for docker exec + auto-discovery
+      # The host's sysfs, read-only. /proc/net/dev and /sys/class/net are network-namespace views:
+      # inside this container's bridge network they list lo and the container's own veth, so the
+      # box's real NIC - its counters and its negotiated speed - is not in there at all. The machine
+      # diagram's NETWORK node needs this mount; without it the card says "host sysfs is not
+      # mounted" and nothing else is affected. rslave keeps host device changes flowing in without
+      # anything said back.
+      - /sys:/host/sys:ro,rslave

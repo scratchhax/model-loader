@@ -1,0 +1,22 @@
+{#
+  A tenant's KIND is the overview's one identity vocabulary: chat model, image, audio,
+  process. The colours live here once because two surfaces wear them - the card panels
+  (_cards.html) and the machine diagram's GPU node (_machine.html) - and a kind that
+  drifts out of agreement between the two is worse than no colour at all.
+#}
+{% macro kind_bg(k) -%}
+  {%- if k == 'llm' %}bg-sky-500{% elif k == 'image' %}bg-fuchsia-500{% elif k == 'audio' %}bg-lime-400{% else %}bg-slate-400 dark:bg-slate-500{% endif -%}
+{%- endmacro %}
+{% macro kind_text(k) -%}
+  {%- if k == 'llm' %}text-sky-500{% elif k == 'image' %}text-fuchsia-500{% elif k == 'audio' %}text-lime-400{% else %}text-slate-400 dark:text-slate-500{% endif -%}
+{%- endmacro %}
+{% macro kind_word(k) -%}
+  {%- if k == 'llm' %}model{% elif k == 'image' %}image{% elif k == 'audio' %}audio{% else %}process{% endif -%}
+{%- endmacro %}
+{% macro kind_glow(k) -%}
+  {%- if k == 'llm' %}border-sky-500/50 shadow-[0_0_60px_-18px_rgba(14,165,233,0.65)]
+  {%- elif k == 'image' %}border-fuchsia-500/50 shadow-[0_0_60px_-18px_rgba(217,70,239,0.65)]
+  {%- elif k == 'audio' %}border-lime-400/50 shadow-[0_0_60px_-18px_rgba(163,230,53,0.6)]
+  {%- elif k == 'other' %}border-slate-400/50 shadow-[0_0_60px_-18px_rgba(148,163,184,0.5)]
+  {%- else %}border-slate-200 dark:border-slate-800 shadow-none{% endif -%}
+{%- endmacro %}

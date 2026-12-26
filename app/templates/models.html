@@ -23,19 +23,19 @@
 
 {% if snap.disk %}
 <div class="mt-5 grid grid-cols-4 gap-3 text-sm">
-  <div class="rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-3">
+  <div class="rounded-lg ml-glass border border-slate-200 dark:border-slate-800 p-3">
     <div class="text-slate-500 dark:text-slate-400 text-xs uppercase tracking-wide">Free</div>
     <div class="mt-1 font-semibold">{{ snap.disk.free_h }}</div>
   </div>
-  <div class="rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-3">
+  <div class="rounded-lg ml-glass border border-slate-200 dark:border-slate-800 p-3">
     <div class="text-slate-500 dark:text-slate-400 text-xs uppercase tracking-wide">Total</div>
     <div class="mt-1 font-semibold">{{ snap.disk.total_h }}</div>
   </div>
-  <div class="rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-3">
+  <div class="rounded-lg ml-glass border border-slate-200 dark:border-slate-800 p-3">
     <div class="text-slate-500 dark:text-slate-400 text-xs uppercase tracking-wide">Used</div>
     <div class="mt-1 font-semibold">{{ snap.disk.used_pct }}%</div>
   </div>
-  <div class="rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-3">
+  <div class="rounded-lg ml-glass border border-slate-200 dark:border-slate-800 p-3">
     <div class="text-slate-500 dark:text-slate-400 text-xs uppercase tracking-wide">GGUFs</div>
     <div class="mt-1 font-semibold">{{ snap.ggufs | length }}</div>
   </div>

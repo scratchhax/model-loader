@@ -70,7 +70,8 @@ On an NVIDIA box the service also publishes every card and every compute process
 
 ```json
 "nvidia": {"gpus": [{"index": 1, "bus": "00000000:08:00.0", "name": "NVIDIA GeForce RTX 5070",
-                     "mem_used_mib": 7828, "mem_total_mib": 12227, "util_pct": 0, ...}],
+                     "mem_used_mib": 7828, "mem_total_mib": 12227, "util_pct": 0,
+                     "mem_busy_pct": 7, ...}],   # the card's OWN VRAM controller, optional
            "procs": [{"pid": 2886019, "gpu": 1, "mem_mib": 7796, "sm_pct": 0}]}
 ```
 
@@ -131,3 +132,34 @@ card in its own invocation. It also reports success while the kernel keeps the o
 `/sys/bus/pci/devices/<bdf>/hwmon/hwmon*/power1_cap` back to confirm. On gfx1201 neither
 `--clk-limit` nor `--perf-determinism` is supported; the power cap is the only lever, and its
 floor is 210 W.
+
+## The machine diagram's wires, and what no counter answers
+
+THE MACHINE draws a wire only where a counter exists. What each one actually reads:
+
+| Wire | Counter | Directional? |
+| --- | --- | --- |
+| storage ⇄ RAM | `/proc/diskstats` sectors read/written per unit | yes — two wires, read green and write purple, each pulsing at its own traffic |
+| NIC ⇄ CPU | `<host sysfs>/class/net/<nic>/statistics/{rx,tx}_bytes` | yes — rx in, tx out, both sky; the card names the negotiated speed so an idle cable and an unplugged one are distinguishable |
+| RAM → CPU | nothing | the memory bus is not counted anywhere. The wire pulses at **CPU load**, which is as close as `/proc` gets |
+| RAM → GPU | nothing | no vendor tool counts PCIe bytes. The wire pulses at **GPU compute utilisation** |
+
+Why the two one-way wires cannot be better than that, measured on this box:
+
+* **DRAM has no per-direction byte counter in `/proc`.** `pgpgin`/`pgpgout` in `vmstat` are the
+  block layer's page-cache traffic, which is why RAM's card shows storage's numbers rather than a
+  guess at its own. Real DRAM bandwidth needs perf's uncore IMC events; on this host
+  `perf_event_paranoid=4`, so that needs a capability (`CAP_PERFMON`) the sampler does not have and
+  an event list that changes with the CPU. Swap's in/out counters sit at 0 and 4 pages because the
+  box has 57 GB pinned and never swaps.
+* **Nothing counts PCIe.** rocm-smi, amd-smi and sysfs report link *geometry* —
+  `current_link_speed` and `current_link_width`, both static — and no transferred bytes;
+  `nvidia-smi` is the same. And with ~29 GB of weights already resident in VRAM, inference traffic
+  mostly never crosses that link to begin with, so a byte counter there would read near zero even
+  with the cards flat out.
+* **`mem_busy_percent` is not PCIe.** It is the card's own memory controller — GPU to its VRAM
+  chips — and it rides the GPU card as "vram busy N%" for exactly that reason. `gpu_busy_percent`
+  counts compute units, `mem_busy_percent` the VRAM link, and neither says anything about the host.
+
+So RAM⇄CPU and RAM⇄GPU stay single wires pulsing at the destination's busyness, and the honest
+claim is printed where each number appears instead of on the wire.

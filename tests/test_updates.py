@@ -72,20 +72,19 @@ class TestVersions:
 
     def test_latest_tag_is_the_highest_version_not_the_first(self):
         tags = [{"name": "v1.1.9"}, {"name": "v1.1.18"}, {"name": "nightly"}, {"name": "v1.1.17"}]
-        c = _http({("GET", GH + "mw00/project-maya/tags"): httpx.Response(200, json=tags)})
-        assert updates.latest_tag(c, "mw00/project-maya") == "1.1.18"
+        c = _http({("GET", GH + "Niko1221/Strata/tags"): httpx.Response(200, json=tags)})
+        assert updates.latest_tag(c, "Niko1221/Strata") == "1.1.18"
 
     def test_local_version_from_the_tag_sharing_the_live_image(self):
-        d = Docker({"ai-lab/maya:rocm7": Img(["ai-lab/maya:rocm7", "ai-lab/maya:rocm7-v1.1.18"])})
-        assert updates.local_version(d, "ai-lab/maya", "rocm7") == "1.1.18"
-        assert updates.local_version(Docker({}), "ai-lab/maya", "rocm7") == ""
+        d = Docker({"ai-lab/strata:rocm7": Img(["ai-lab/strata:rocm7", "ai-lab/strata:rocm7-v1.1.18"])})
+        assert updates.local_version(d, "ai-lab/strata", "rocm7") == "1.1.18"
+        assert updates.local_version(Docker({}), "ai-lab/strata", "rocm7") == ""
 
 
 class TestCheck:
     def _docker(self):
         return Docker(
             {"ai-lab/strata:rocm7": Img(["ai-lab/strata:rocm7", "ai-lab/strata:rocm7-v0.1.44.1"]),
-             "ai-lab/maya:rocm7": Img(["ai-lab/maya:rocm7", "ai-lab/maya:rocm7-v1.1.18"]),
              "ghcr.io/ggml-org/llama.cpp:server": Img([], ["ghcr.io/ggml-org/llama.cpp@sha256:old"]),
              "ghcr.io/ggml-org/llama.cpp:server-rocm": Img([], ["ghcr.io/ggml-org/llama.cpp@sha256:same"])},
             [Ctr("llama-cpu", "ghcr.io/ggml-org/llama.cpp:server"),
@@ -100,7 +99,6 @@ class TestCheck:
                 "docker-content-digest": "sha256:new" if tag == "server" else "sha256:same"})
         return _http({
             ("GET", GH + "Niko1221/Strata/tags"): httpx.Response(200, json=[{"name": "v0.1.45"}, {"name": "v0.1.44.1"}]),
-            ("GET", GH + "mw00/project-maya/tags"): httpx.Response(200, json=[{"name": "v1.1.18"}]),
             # newest first, builds marked pre-release, a milestone tag among them
             ("GET", GH + "ggml-org/llama.cpp/releases"): httpx.Response(200, json=[
                 {"tag_name": "b11250", "published_at": "2026-10-20T00:00:00Z", "html_url": "https://x/r",
@@ -118,7 +116,6 @@ class TestCheck:
         assert (rows["strata"]["current"], rows["strata"]["latest"], rows["strata"]["status"]) \
             == ("0.1.44.1", "0.1.45", "update")
         assert "compare/v0.1.44.1...v0.1.45" in rows["strata"]["url"]
-        assert (rows["maya"]["current"], rows["maya"]["status"]) == ("1.1.18", "current")
         llama = rows["llama"]
         assert llama["status"] == "update" and llama["latest"] == "b11250"
         detail = {d["tag"]: d for d in llama["detail"]}
@@ -129,9 +126,9 @@ class TestCheck:
     def test_the_running_engine_report_wins(self, monkeypatch):
         # A container started before a retag still runs the old build; say what is loaded.
         monkeypatch.setattr(updates, "_running_report",
-                            lambda engine, container: "1.1.16" if engine == "maya" else "")
+                            lambda engine, container: "0.1.43" if engine == "strata" else "")
         rows = {r["engine"]: r for r in updates.check(self._docker(), self._http())["engines"]}
-        assert (rows["maya"]["current"], rows["maya"]["status"]) == ("1.1.16", "update")
+        assert (rows["strata"]["current"], rows["strata"]["status"]) == ("0.1.43", "update")
 
     def test_network_failure_is_a_row_error_not_a_crash(self, monkeypatch):
         monkeypatch.setattr(updates, "_running_report", lambda engine, container: "")
@@ -177,13 +174,13 @@ class TestCard:
     def test_card_renders_cached_rows(self, web, monkeypatch):
         monkeypatch.setattr(updates, "refresh", lambda docker, force=False: False)
         db.set_setting(updates._KEY, json.dumps({"checked_at": time.time(), "engines": [
-            {"engine": "maya", "label": "Maya", "current": "1.1.16", "latest": "1.1.18",
-             "status": "update", "url": "https://github.com/mw00/project-maya/compare/v1.1.16...v1.1.18",
-             "runbook": "~/ai-lab/maya/UPGRADING.md", "error": "", "detail": []}]}))
+            {"engine": "strata", "label": "Strata", "current": "0.1.44", "latest": "0.1.45",
+             "status": "update", "url": "https://github.com/Niko1221/Strata/compare/v0.1.44...v0.1.45",
+             "runbook": "~/ai-lab/strata/UPGRADING.md", "error": "", "detail": []}]}))
         r = web.get("/updates")
         assert r.status_code == 200
-        assert "update available" in r.text and "1.1.16 → 1.1.18" in r.text
-        assert "~/ai-lab/maya/UPGRADING.md" in r.text and "checked just now" in r.text
+        assert "update available" in r.text and "0.1.44 → 0.1.45" in r.text
+        assert "~/ai-lab/strata/UPGRADING.md" in r.text and "checked just now" in r.text
 
     def test_check_now_forces(self, web, monkeypatch):
         seen = []

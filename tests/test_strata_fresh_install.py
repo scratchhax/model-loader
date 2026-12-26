@@ -71,7 +71,7 @@ def test_the_strata_tab_offers_it(web, box, monkeypatch):
         (folder / f).write_bytes(b"x")
     from app.config import settings
     monkeypatch.setattr(settings, "models_dir", models)
-    r = web.get("/strata/models")
+    r = web.get("/engines/strata")
     assert r.status_code == 200 and "Not set up yet" in r.text
     assert 'name="gguf_dir" value="/gguf-root/strata-abliterated-IQ3_S"' in r.text
 

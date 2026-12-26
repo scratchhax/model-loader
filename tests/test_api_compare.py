@@ -187,11 +187,13 @@ def test_every_model_has_prices_and_a_class():
         assert m["url"].startswith("https://")
 
 
-def test_router_page_shows_panel_and_post_saves(web):  # noqa: F811
-    page = web.get("/router").text
+def test_reports_page_shows_panel_and_post_saves(web):  # noqa: F811
+    # v2 moved the cost comparison from the Router tab to Reports; the panel and its
+    # settings-post behaviour are unchanged, only the URLs moved.
+    page = web.get("/reports").text
     assert "What this would have cost" in page and "No requests in the last 7 days" in page
-    r = web.post("/router/compare", data={"range": "30d", "headline": "claude-opus-5-6",
-                                          "kwh_price": "$0.31", "rig_cost": "$9,999,999"})
+    r = web.post("/reports/compare", data={"range": "30d", "headline": "claude-opus-5-6",
+                                           "kwh_price": "$0.31", "rig_cost": "$9,999,999"})
     assert r.status_code == 200 and 'id="api-compare"' in r.text
     assert db.get_setting("router.compare_headline") == "claude-opus-5-6"
     assert db.get_setting("router.kwh_price") == "0.31"
@@ -199,6 +201,6 @@ def test_router_page_shows_panel_and_post_saves(web):  # noqa: F811
     assert ac.rig_cost() == 9_999_999.0
     assert "No requests in the last 30 days" in r.text
     # nonsense is ignored, not stored
-    web.post("/router/compare", data={"headline": "nope", "kwh_price": "-4"})
+    web.post("/reports/compare", data={"headline": "nope", "kwh_price": "-4"})
     assert db.get_setting("router.compare_headline") == "claude-opus-5-6"
     assert db.get_setting("router.kwh_price") == "0.31"

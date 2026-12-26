@@ -1,17 +1,26 @@
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
-{% set active_nav = 'containers' %}
-{% block title %}Containers · Model Loader{% endblock %}
+{% set active_nav = 'engines' %}
+{% block title %}Engines · Model Loader{% endblock %}
 {% block content %}
 
 <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-  <h1 class="text-xl font-semibold tracking-tight">Containers</h1>
+  <h1 class="text-xl font-semibold tracking-tight">Engines</h1>
   <span class="text-xs text-slate-500 dark:text-slate-400">auto-discovered + stats refresh every 2s</span>
 </div>
+{# v2 folded Containers, models.ini and the Strata page into this one umbrella: what the box
+   runs is one story, and three top-level tabs told it three times. The engine SWITCH stays on
+   the Overview beside the GPU strip - it is about the cards, and the cards are there. #}
+<p class="mt-3 max-w-3xl text-sm text-slate-500 dark:text-slate-400">
+  Every engine this box runs, its containers and their live stats. Each engine's own settings
+  live under it:
+  <a href="/engines/llama" class="text-sky-700 hover:underline dark:text-sky-300">llama.cpp — models.ini</a> and
+  <a href="/engines/strata" class="text-sky-700 hover:underline dark:text-sky-300">Strata — installs, selection and tuning</a>.
+</p>
 
 {% if openwebui and openwebui.found %}
 {% set drift = (openwebui.missing_backends | length) + (openwebui.stale_urls | length) %}
-<div class="mt-4 rounded-xl border {% if drift %}border-amber-300 dark:border-amber-800 bg-amber-50/50 dark:bg-amber-950/20{% else %}border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900{% endif %} p-4 flex items-start justify-between gap-3">
+<div class="mt-4 rounded-xl border {% if drift %}border-amber-300 dark:border-amber-800 bg-amber-50/50 dark:bg-amber-950/20{% else %}border-slate-200 dark:border-slate-800 ml-glass{% endif %} p-4 flex items-start justify-between gap-3">
   <div class="min-w-0">
     <div class="text-sm font-medium inline-flex items-center gap-2">
       {{ icon('link', 14) }} OpenWebUI
@@ -232,11 +241,35 @@
 <div id="openwebui-toast" class="mt-2"></div>
 {% endif %}
 
-<div id="backends" class="mt-5">
-  {% include "_container_cards.html" %}
-</div>
+{# One section per engine, in engine_registry order: heading, its management link, its cards.
+   An engine with no containers still gets its section - "none" is the answer to "is it running",
+   and the management link is how the page answers "where do I configure THIS engine" while it
+   is stopped. #}
+{% for g in engine_groups %}
+<section class="mt-6">
+  <div class="flex flex-wrap items-baseline justify-between gap-2">
+    <h2 class="text-sm font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+      {{ g.label }}
+      <span class="font-mono text-xs font-normal normal-case text-slate-400">{{ g.engine }}</span>
+    </h2>
+    {% if g.manage_url %}
+    <a href="{{ g.manage_url }}"
+       class="text-xs text-sky-700 hover:underline dark:text-sky-300">{{ 'models.ini' if g.engine == 'llama' else 'installs, selection and tuning' }} →</a>
+    {% endif %}
+  </div>
+  {% if g.backends %}
+  <div class="mt-2">
+    {% with backends = g.backends %}{% include "_container_cards.html" %}{% endwith %}
+  </div>
+  {% elif g.engine == 'llama' %}
+  <p class="mt-2 text-sm text-slate-500 dark:text-slate-400">No llama containers configured (see <span class="font-mono">LLAMA_CONTAINERS</span> env).</p>
+  {% else %}
+  <p class="mt-2 text-sm text-slate-500 dark:text-slate-400">No {{ g.label }} containers on this box.</p>
+  {% endif %}
+</section>
+{% endfor %}
 
-<details class="mt-8 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
+<details class="mt-8 rounded-xl border border-slate-200 dark:border-slate-800 ml-glass"
          x-data="{ tab: 'cuda', copied: '', word: 'copied' }">
   <summary class="cursor-pointer px-4 py-3 text-sm font-medium inline-flex items-center gap-2">
     {{ icon('plus', 14) }} Add another backend

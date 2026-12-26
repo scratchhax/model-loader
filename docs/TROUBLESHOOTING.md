@@ -28,7 +28,7 @@ Some ROCm stacks report memory allocated as a percentage but don't expose total 
 
 OpenWebUI uses `PersistentConfig` — after first startup it ignores env vars and reads from `webui.db`. Editing `OPENAI_API_BASE_URLS` in your compose file changes nothing.
 
-Fix: on the Containers page, look for the amber OpenWebUI card. Click **Reconcile**. This writes directly to `webui.db` via `docker exec`, restarts open-webui, and preserves any manual URL prefixes you'd set (like `NV`, `AMD`, `CPU`).
+Fix: on the Engines page, look for the amber OpenWebUI card. Click **Reconcile**. This writes directly to `webui.db` via `docker exec`, restarts open-webui, and preserves any manual URL prefixes you'd set (like `NV`, `AMD`, `CPU`).
 
 If the card doesn't appear at all, model-loader can't find your open-webui container. Check the name — it searches for containers matching `open-webui` or `openwebui`.
 
@@ -66,13 +66,13 @@ Autoconfig now emits a byte-balanced `tensor-split` and checks each card individ
 
 OpenWebUI renders its model whitelist rather than intersecting it with what the backend actually serves, so an id left behind by a deleted or renamed model keeps appearing in the picker.
 
-Containers page → the connection shows a **dead model id** warning → click to remove. Rename and delete do this automatically; the warning is for ids that drifted some other way.
+Engines page → the connection shows a **dead model id** warning → click to remove. Rename and delete do this automatically; the warning is for ids that drifted some other way.
 
 ## "image input is not supported" when uploading a picture
 
 Either the model has no `mmproj` (check its ini section), or you selected a different model than you meant to — similarly-named text-only and multimodal variants are easy to confuse.
 
-Containers page → **Align capabilities** writes each model's vision flag into OpenWebUI from its ini section, so the upload control only appears where it can work. Models page shows the same per model.
+Engines page → **Align capabilities** writes each model's vision flag into OpenWebUI from its ini section, so the upload control only appears where it can work. Models page shows the same per model.
 
 ## "llama.cpp probably can't run this" on a search result
 
@@ -114,7 +114,7 @@ The migration is atomic per-model — a partial failure leaves the already-migra
 
 ## Log-tail freezes / jumps around
 
-The Containers page polls logs every 2 seconds. If you're mid-scroll and the polling replaces the DOM, the browser scroll position resets. The grep filter box (`filter` icon) reduces the update volume enough that this usually stops being annoying. If it doesn't, `docker logs -f <container>` from a terminal is more reliable for long tail sessions.
+The Engines page polls logs every 2 seconds. If you're mid-scroll and the polling replaces the DOM, the browser scroll position resets. The grep filter box (`filter` icon) reduces the update volume enough that this usually stops being annoying. If it doesn't, `docker logs -f <container>` from a terminal is more reliable for long tail sessions.
 
 ## Rebuilding the image after code changes
 
@@ -141,4 +141,4 @@ rm -rf ./model_loader_data
 docker compose up -d model-loader
 ```
 
-You'll need to re-enter your HF token and re-save any prompts, but download history and everything else rebuilds itself.
+You'll need to re-enter your HF token, but download history and everything else rebuilds itself.

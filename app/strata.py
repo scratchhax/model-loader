@@ -41,7 +41,7 @@ ENV_PATH = Path(os.environ.get("STRATA_ENV_PATH") or "/strata/strata.env")
 # strata_env reads and writes it (and the model selection and tunables in the same file).
 
 
-# Shared with Maya and strata_models; kept under these names for this module's callers.
+# Kept under this name for this module's callers.
 _atomic_replace = fileio.atomic_replace
 
 

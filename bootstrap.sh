@@ -41,6 +41,39 @@ fi
 
 if grep -q '^\s*model-loader:' "$COMPOSE_FILE"; then
   echo "==> model-loader service already present in $COMPOSE_FILE"
+  # The host sysfs mount is newer than the service block. Without it the container's network
+  # namespace hides the machine's NIC - /proc/net/dev and /sys/class/net there list lo and the
+  # container's own veth only - so the diagram's NETWORK node has nothing to read (docs/HOST_SENSORS.md).
+  python3 - <<PYEOF
+import re
+from pathlib import Path
+p = Path("$COMPOSE_FILE")
+lines = p.read_text().splitlines(keepends=True)
+start = next(i for i, ln in enumerate(lines) if re.match(r"^\s*model-loader:", ln))
+end = next((i for i in range(start + 1, len(lines)) if re.match(r"^\S", lines[i])), len(lines))
+MOUNT = "- /sys:/host/sys:ro,rslave   # host NIC counters for the machine diagram"
+if any("/host/sys" in lines[i] for i in range(start + 1, end)):
+    print("  host sysfs mount already there.")
+    raise SystemExit
+try:
+    v = next(i for i in range(start + 1, end) if re.match(r"^\s+volumes:\s*$", lines[i]))
+except StopIteration:
+    print("  no volumes: list found - add this line under model-loader by hand:")
+    print("    " + MOUNT)
+    raise SystemExit
+last, i = v, v + 1
+while i < end and (not lines[i].strip() or re.match(r"^\s*(-|#)", lines[i])):
+    if re.match(r"^\s+- ", lines[i]):
+        last = i
+    i += 1
+if last == v:                       # a volumes: with nothing in it yet
+    indent = re.match(r"^(\s+)", lines[v]).group(1) + "  "
+else:                               # otherwise match the list that is already there
+    indent = re.match(r"^(\s+)- ", lines[last]).group(1)
+lines.insert(last + 1, f"{indent}{MOUNT}\n")
+p.write_text("".join(lines))
+print("  added the host sysfs mount (/sys -> /host/sys, read-only).")
+PYEOF
 else
   echo "==> Adding model-loader service block"
   # Insert the snippet before any top-level `volumes:` line, or append at end

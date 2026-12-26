@@ -13,6 +13,7 @@ from fastapi.templating import Jinja2Templates
 
 from . import db, engine_registry
 from . import strata_models
+from .downloader import manager
 from .engine_colors import engine_tint
 from .gpu_activity import curve
 
@@ -23,6 +24,10 @@ templates.env.globals["badge_categories"] = db.BADGE_CATEGORIES
 templates.env.globals["badge_labels"] = db.BADGE_LABELS
 templates.env.globals["engine_tint"] = engine_tint
 templates.env.globals["curve"] = curve
+# The nav's Downloads chip: jobs still in flight (queued or downloading), counted per render.
+# In-memory only - no docker, no network - so every page can afford it.
+templates.env.globals["downloads_in_flight"] = lambda: sum(
+    1 for j in manager.snapshot() if j.status in ("queued", "downloading"))
 
 # The HEAT ramp: how hard something works against its ceiling (GPU compute, power, heat, load,
 # RAM, disk), slate when idle through indigo and violet to orange at the limit. Kept apart from

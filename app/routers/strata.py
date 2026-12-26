@@ -6,11 +6,12 @@ import shutil
 
 import httpx
 from fastapi import APIRouter, Form, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 
 from .. import engine_controls, hf, services, strata_models
 from ..config import settings
 from ..downloader import manager
+from ..fit import _preset_estimates
 from ..utils import human_bytes
 from ..web import templates, _blocked_chip, _form_note, _QUEUED_CHIP
 
@@ -19,10 +20,10 @@ router = APIRouter()
 
 # ===================================================================== Strata models
 #
-# The Strata half of Search HF. It is a SEPARATE page rather than a filter on the llama search
-# because the two engines disagree about what a model is: llama takes any GGUF file, Strata
-# takes a complete shard set of one architecture in one quantization format and prepares an
-# expert pack from it. Mixing them into one result list would mean most rows carry a "not for
+# The Strata half of Search. Its results are a separate VIEW rather than rows mixed into the
+# llama list because the two engines disagree about what a model is: llama takes any GGUF file,
+# Strata takes a complete shard set of one architecture in one quantization format and prepares
+# an expert pack from it. Mixing them into one result list would mean most rows carry a "not for
 # this engine" badge, which is noise, not information.
 
 STRATA_CONTAINER = os.environ.get("STRATA_CONTAINER", "strata")
@@ -157,7 +158,7 @@ def strata_tuning(install_tag: str = Form(...), flag: str = Form(...),
     return _form_note(ok, msg, label="saved, applies on next start")
 
 
-@router.get("/strata/models", response_class=HTMLResponse)
+@router.get("/engines/strata", response_class=HTMLResponse)
 async def strata_models_page(request: Request) -> HTMLResponse:
     # _strata_state reads the catalog with a docker exec and strata_metrics is a blocking HTTP
     # call; both go to a thread so this page cannot stall the process's other requests.
@@ -183,13 +184,28 @@ async def strata_search_results(request: Request, q: str = "") -> HTMLResponse:
     return await _strata_results_response(request, q)
 
 
-async def _strata_results_response(request: Request, q: str = "") -> HTMLResponse:
+@router.get("/strata/models", response_class=HTMLResponse, include_in_schema=False)
+def strata_models_v1_redirect() -> RedirectResponse:
+    """v1's Strata page URL: in v2 the engine's management lives under the Engines umbrella.
+    The action endpoints (/strata/install, /strata/select, /strata/tuning) keep their URLs -
+    they are what the page's forms post to, not navigation."""
+    return RedirectResponse("/engines/strata", status_code=308)
+
+
+async def _strata_results_response(request: Request, q: str = "",
+                                   sort: str = "downloads", limit: int = 25) -> HTMLResponse:
     """HF search, with every repo classified against the engine's catalog.
 
-    Repos that match nothing are kept and shown as refused WITH THE REASON. Hiding them would
+    Repos that match nothing are kept and shown as refused WITH THE REASON - behind one
+    collapsed line, not as full rows (see _strata_results.html). Hiding them entirely would
     be worse: the common case is a Qwen3.8-Flash-Next repo in a quantization Strata cannot
     read, and a user who searched for it deserves to be told that rather than shown an empty
     page that looks like a broken search.
+
+    An empty query searches the one architecture the engine serves, because that is the only
+    search this filter can answer; `browsed` lets the page say so instead of looking like it
+    ignored the search box. `sort` and `limit` are the Search page's controls and apply here
+    too - they used to be silently ignored on this path.
     """
     st = await asyncio.to_thread(_strata_state)
     error: str | None = None
@@ -200,7 +216,8 @@ async def _strata_results_response(request: Request, q: str = "") -> HTMLRespons
                  "Start Strata from the overview and search again.")
     else:
         try:
-            found = await hf.search_models(q.strip() or "Qwen3.8-Flash-Next", limit=25)
+            found = await hf.search_models(q.strip() or "Qwen3.8-Flash-Next",
+                                           limit=limit, sort=sort)
 
             # Classifying a repo needs its FILE LIST, which is a second request per result, and
             # done one at a time that is the whole latency of this page: 25 repos x ~0.5 s was
@@ -237,8 +254,85 @@ async def _strata_results_response(request: Request, q: str = "") -> HTMLRespons
             error = f"network error: {e}"
     return templates.TemplateResponse("_strata_results.html", {
         "request": request, "rows": rows, "error": error, "avatars": avatars,
-        "installed": st["installed"], "free": st["free"], "slot_repo": st["slot_repo"],
-        "installed_repos": st["installed_repos"],
+        "installed_repos": st["installed_repos"], "browsed": not q.strip(),
+    })
+
+
+@router.get("/strata/search/repo/{repo_id:path}", response_class=HTMLResponse)
+async def strata_repo_detail(request: Request, repo_id: str) -> HTMLResponse:
+    """The expansion half of a Strata search row - the same lazy shape as llama's.
+
+    The row decides installable-vs-refused up front (that is what the whole Strata path pays
+    the per-repo file list for); the DETAIL is fetched only for the repo the user actually
+    expanded, exactly like /search/repo/{id} does for llama. The fragment is the llama one -
+    grouped files, sizes, fit verdicts, context estimates - with an Install button where llama
+    has Download, because installing a tier is what this engine does with a repo.
+
+    The inline expansion this replaced could not carry any of the header-derived detail: the
+    streams verdict and the context estimates need the GGUF header, and the row build does not
+    fetch that for every result. Paying it here, once, for the one repo being looked at, is
+    what makes the two engines' rows look and behave alike.
+    """
+    st = await asyncio.to_thread(_strata_state)
+    error: str = ""
+    gated: str = ""
+    groups: list[dict] = []
+    if not st["engine_up"]:
+        error = ("The Strata container is not running, so this repo cannot be classified. "
+                 "Start Strata from the overview and try again.")
+    else:
+        try:
+            detail = await hf.repo_detail(repo_id)
+            files = [{"path": f.path, "size": f.size} for f in detail.files]
+            matches = strata_models.classify_repo(files, st["tiers"], repo_id=repo_id)
+            if not matches:
+                error = _strata_refusal(files)
+            else:
+                # The header probe, the llama route's: one range-fetch of a single GGUF answers
+                # MoE-vs-dense (the streams verdict) and the context estimates for every tier at
+                # once - those fields are properties of the model, identical across its quants.
+                probe = next((f for f in detail.files
+                              if f.path.lower().endswith(".gguf")
+                              and "mmproj" not in f.path.lower()), None)
+                mmproj_sizes = [f.size for f in detail.files
+                                if "mmproj" in f.path.lower()]
+                mmproj_gb = (min(mmproj_sizes) / (1024 ** 3)) if mmproj_sizes else 0.0
+                summary = None
+                if probe:
+                    summary = await hf.gguf_header(repo_id, probe.path)
+                    # A gated repo lists its files publicly but refuses the weights, so
+                    # estimates would silently vanish with no explanation. Surface the reason.
+                    gated = hf.gated_reason(repo_id) if not summary else ""
+                for m in matches:
+                    t = m.tier
+                    holder = st["slot_repo"].get(t.install_tag, "")
+                    taken = t.install_tag in st["installed"]
+                    groups.append({
+                        # The tier's name is this engine's shard_base: the thing picked.
+                        "shard_base": t.model,
+                        "shard_total": len(m.files) if len(m.files) > 1 else None,
+                        "total_size_h": human_bytes(m.total_bytes),
+                        "total_size": m.total_bytes,
+                        "quant": None,  # the tier name already IS the quantisation
+                        "files": [{"path": f["src"], "size": f["size"],
+                                   "size_h": human_bytes(f["size"]), "quant": None}
+                                  for f in m.files],
+                        "fit_chips": services.vram_fit_chips(m.total_bytes, summary),
+                        "estimates": _preset_estimates(summary, m.total_bytes, mmproj_gb),
+                        "native_ctx": ((summary or {}).get("model") or {}).get("context_length") or 0,
+                        "warnings": m.warnings,
+                        "install": {"family": t.family, "model": t.model,
+                                    "mine": taken and holder == repo_id,
+                                    "taken": taken and holder != repo_id,
+                                    "holder": holder.split("/", 1)[0] if holder else ""},
+                    })
+        except httpx.HTTPStatusError as e:
+            error = f"HF returned HTTP {e.response.status_code} for {repo_id}"
+        except httpx.HTTPError as e:
+            error = f"network error: {e}"
+    return templates.TemplateResponse("_repo_files.html", {
+        "request": request, "repo_id": repo_id, "groups": groups, "error": error or None,
+        "gated": gated, "foreign": "", "engine": "strata",
     })
 
 
@@ -252,7 +346,7 @@ def _strata_refusal(files: list[dict]) -> str:
     if not any(strata_models.GSQ_MARKER in n for n in names):
         return ("Qwen3.8-Flash-Next, but neither GSQ-RCO quantized nor the exact files of a family "
                 "Strata pins by hash. Unsloth's and Gyro's own repos install; so does any tier "
-                "from the Catalog on the Strata tab")
+                "from the Catalog on the Strata page")
     return "GSQ-RCO, but no complete shard set for a quant tier this engine lists"
 
 

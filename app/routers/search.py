@@ -27,7 +27,7 @@ async def search_results(request: Request, q: str = "", sort: str = "downloads",
     # why it is a chosen filter rather than something every search pays for: the llama path is
     # one Hub request, the Strata path is one per result.
     if engine == "strata":
-        return await _strata_results_response(request, q)
+        return await _strata_results_response(request, q, sort=sort, limit=limit)
 
     error: str | None = None
     results = []
@@ -48,10 +48,13 @@ async def search_results(request: Request, q: str = "", sort: str = "downloads",
     # A HINT, never a verdict. Deciding properly needs the repo's file list, and doing that for
     # every result is exactly the cost this page refuses to pay by default - so the name is used
     # to say "worth a look" and the Strata filter remains the authority. Worded as a question in
-    # the UI for the same reason.
+    # the UI for the same reason. Only on the any-engine view: choosing llama.cpp means
+    # llama.cpp, and a chip pointing at the other engine is noise on a list its filter already
+    # decided.
     maybe_strata = {
         m.id for m in results
-        if strata_models.ARCH_MARKER in m.id.lower() and strata_models.GSQ_MARKER in m.id.lower()
+        if engine != "llama" and strata_models.ARCH_MARKER in m.id.lower()
+        and strata_models.GSQ_MARKER in m.id.lower()
     }
     return templates.TemplateResponse("_search_results.html", {
         "request": request, "results": results, "error": error, "avatars": avatars,
@@ -173,4 +176,4 @@ async def search_repo(request: Request, repo_id: str) -> HTMLResponse:
         error = f"HF returned HTTP {e.response.status_code} for {repo_id}"
     except httpx.HTTPError as e:
         error = f"network error: {e}"
-    return templates.TemplateResponse("_repo_files.html", {"request": request, "repo_id": repo_id, "groups": groups, "error": error, "gated": gated, "foreign": foreign})
+    return templates.TemplateResponse("_repo_files.html", {"request": request, "repo_id": repo_id, "groups": groups, "error": error, "gated": gated, "foreign": foreign, "engine": "llama"})
