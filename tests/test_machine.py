@@ -353,7 +353,10 @@ class TestMachinePayload:
                  "speed_mbps": 1000.0, "state": "up"},
                 {"name": "enp1s0", "rx_mbps": 0.0, "tx_mbps": 0.0, "drops_s": 0.0,
                  "speed_mbps": 2500.0, "state": "up"}]
-        by_rate = {e["rate"]: e for e in overview._machine_edges([], nics)}
+        # One table holding a storage array AND the NIC, because the point of this test is that
+        # the two cables agree about what green and purple mean.
+        units = [{"name": "md0", "read_mbps": 0.0, "write_mbps": 0.0, "iops": 0.0}]
+        by_rate = {e["rate"]: e for e in overview._machine_edges(units, nics)}
         for nic in ("enp9s0", "enp1s0"):
             rx, tx = by_rate[f"rx:{nic}"], by_rate[f"tx:{nic}"]
             assert rx["kind"] == tx["kind"] == "net"
@@ -361,8 +364,12 @@ class TestMachinePayload:
             assert (tx["a"], tx["b"]) == ("cpu", "net")      # outbound: the stack back out
             # in before out along the reading axis, and the word between its two wires.
             assert rx["off"] < rx["loff"] < tx["off"]
-        # Both wires of a cable share the fabric colour; only the label says which is which.
-        assert by_rate["rx:enp9s0"]["color"] == by_rate["tx:enp9s0"]["color"] == "#38bdf8"
+        # The NIC's colours are not its own: inbound IS a read and outbound IS a write, so they
+        # borrow storage's two hexes exactly. A third meaning for sky - the fabric colour - would
+        # make one colour mean two things depending on which cable it was on.
+        disk_r, disk_w = by_rate["r:md0"]["color"], by_rate["w:md0"]["color"]
+        assert by_rate["rx:enp9s0"]["color"] == disk_r
+        assert by_rate["tx:enp9s0"]["color"] == disk_w
         # One word per cable, and no word of its own for tx: the rule that keeps a storage
         # array's pair to one name.
         assert by_rate["rx:enp9s0"]["wl"] == "wl-nx0" and by_rate["tx:enp9s0"]["wl"] == ""
@@ -417,8 +424,8 @@ class TestMachinePayload:
         assert p["net"]["sub"] == (
             '<span class="block" title="enp9s0: in / out MB/s, drops/s">'
             '<span class="font-semibold text-slate-600 dark:text-slate-300">enp9s0</span> '
-            '<span class="text-sky-600 dark:text-sky-400">8.4</span>/'
-            '<span class="text-sky-700 dark:text-sky-300">1.2</span> MB/s · 1 Gb/s</span>')
+            '<span class="text-emerald-600 dark:text-emerald-400">8.4</span>/'
+            '<span class="text-violet-600 dark:text-violet-400">1.2</span> MB/s · 1 Gb/s</span>')
         assert p["gpus"][0]["mem_txt"] == "vram busy 34%"
         assert p["ram"]["num"] == "24.0/64 GB"
         assert p["ram"]["sub"] == (
