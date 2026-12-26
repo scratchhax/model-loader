@@ -37,12 +37,12 @@
 
 <div class="mt-4 flex flex-wrap items-center gap-2">
   {% if in_ini %}
-    <a href="/config/section/{{ model_id }}/edit"
+    <a href="/engines/llama/section/{{ model_id }}/edit"
        class="inline-flex items-center gap-1.5 rounded-md bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 px-2.5 py-1 text-xs">
       {{ icon('check-circle', 12) }} in models.ini — edit
     </a>
   {% else %}
-    <a href="/config"
+    <a href="/engines/llama"
        class="inline-flex items-center gap-1.5 rounded-md border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-xs hover:bg-slate-50 dark:hover:bg-slate-800">
       {{ icon('plus', 12) }} Add to models.ini
     </a>
@@ -53,7 +53,7 @@
     </span>
   {% endfor %}
   {% if loaded_on %}
-    <a href="/containers" class="text-xs text-slate-500 dark:text-slate-400 hover:underline">test prompt →</a>
+    <a href="/engines" class="text-xs text-slate-500 dark:text-slate-400 hover:underline">test prompt →</a>
   {% endif %}
 </div>
 

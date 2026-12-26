@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% set active_nav = 'config' %}
+{% set active_nav = 'engines' %}
 {% block title %}models.ini · Model Loader{% endblock %}
 {% block content %}
 <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
@@ -30,7 +30,7 @@
       {% if llama_stopped %}
       <span class="opacity-70">{{ llama_stopped | join(', ') }} {{ 'is' if llama_stopped | length == 1 else 'are' }} stopped and will pick this up at the next start</span>
       {% endif %}
-      <a href="/containers" class="opacity-70 hover:opacity-100 underline">view</a>
+      <a href="/engines" class="opacity-70 hover:opacity-100 underline">view</a>
     </div>
     {% endif %}
   </div>
@@ -41,7 +41,7 @@
      {% if edit_section %}
      {# Arrived via ?edit=<name> — pull that section's form in on load, so a direct link
         lands on the real, styled page instead of a bare HTMX fragment. #}
-     hx-get="/config/section/{{ edit_section }}/edit"
+     hx-get="/engines/llama/section/{{ edit_section }}/edit"
      hx-trigger="load"
      hx-swap="innerHTML"
      {% endif %}>

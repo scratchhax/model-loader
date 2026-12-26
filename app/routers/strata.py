@@ -6,7 +6,7 @@ import shutil
 
 import httpx
 from fastapi import APIRouter, Form, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 
 from .. import engine_controls, hf, services, strata_models
 from ..config import settings
@@ -157,7 +157,7 @@ def strata_tuning(install_tag: str = Form(...), flag: str = Form(...),
     return _form_note(ok, msg, label="saved, applies on next start")
 
 
-@router.get("/strata/models", response_class=HTMLResponse)
+@router.get("/engines/strata", response_class=HTMLResponse)
 async def strata_models_page(request: Request) -> HTMLResponse:
     # _strata_state reads the catalog with a docker exec and strata_metrics is a blocking HTTP
     # call; both go to a thread so this page cannot stall the process's other requests.
@@ -181,6 +181,14 @@ async def strata_search_results(request: Request, q: str = "") -> HTMLResponse:
     """Kept so an existing link or bookmark still works; the page itself now searches through
     /search?engine=strata, so there is one search box in the app rather than two."""
     return await _strata_results_response(request, q)
+
+
+@router.get("/strata/models", response_class=HTMLResponse, include_in_schema=False)
+def strata_models_v1_redirect() -> RedirectResponse:
+    """v1's Strata page URL: in v2 the engine's management lives under the Engines umbrella.
+    The action endpoints (/strata/install, /strata/select, /strata/tuning) keep their URLs -
+    they are what the page's forms post to, not navigation."""
+    return RedirectResponse("/engines/strata", status_code=308)
 
 
 async def _strata_results_response(request: Request, q: str = "") -> HTMLResponse:
@@ -252,7 +260,7 @@ def _strata_refusal(files: list[dict]) -> str:
     if not any(strata_models.GSQ_MARKER in n for n in names):
         return ("Qwen3.8-Flash-Next, but neither GSQ-RCO quantized nor the exact files of a family "
                 "Strata pins by hash. Unsloth's and Gyro's own repos install; so does any tier "
-                "from the Catalog on the Strata tab")
+                "from the Catalog on the Strata page")
     return "GSQ-RCO, but no complete shard set for a quant tier this engine lists"
 
 

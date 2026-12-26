@@ -43,7 +43,7 @@ API_VERSION = 1
 _DRAWN_SUFFIXES = ("_spark", "_curve")
 _DRAWN_KEYS = frozenset({"spark", "ring", "ring_c", "request", "slot_density", "slot_columns",
                          "search", "sort_bytes", "count_bytes"})
-# The Containers page's per-backend sparklines, whose names are too generic to drop everywhere
+# The Engines page's per-backend sparklines, whose names are too generic to drop everywhere
 # (HistoryPoint has a gpu_util FIELD); removed from that one dict instead.
 _PERF_DRAWN = ("gpu_util", "vram", "cpu", "mem")
 
@@ -287,7 +287,7 @@ async def router_stats(range: str = "24h") -> dict:
 
 @router.get("/containers")
 async def containers() -> dict:
-    """The Containers page: every backend, its live stats and the current readings behind its
+    """The Engines page: every backend, its live stats and the current readings behind its
     sparklines. Open WebUI's connection state is not included (it holds API keys)."""
     backends = await services.snapshot_llama_backends()
     try:

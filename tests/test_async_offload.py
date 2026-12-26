@@ -32,5 +32,5 @@ def test_router_page_blocking_work_is_off_the_loop(web, monkeypatch):
 def test_strata_page_catalog_read_is_off_the_loop(web, monkeypatch):
     seen: list[str] = []
     monkeypatch.setattr(strata_models, "catalog", lambda *a, **k: (_where(seen), [])[1])
-    assert web.get("/strata/models").status_code == 200
+    assert web.get("/engines/strata").status_code == 200
     assert seen and set(seen) == {"thread"}

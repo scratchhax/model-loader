@@ -27,7 +27,7 @@ def palette() -> dict:
             "kind": "section",
             "title": s.name,
             "hint": f"{len(s.items)} opts",
-            "url": f"/config/section/{s.name}/edit",
+            "url": f"/engines/llama/section/{s.name}/edit",
             "icon": "file-cog",
         })
     for name in services._effective_container_names():
@@ -35,7 +35,7 @@ def palette() -> dict:
             "kind": "container",
             "title": name,
             "hint": "view details",
-            "url": "/containers",
+            "url": "/engines",
             "icon": "server",
         })
         items.append({
@@ -52,8 +52,8 @@ def palette() -> dict:
         {"kind": "action", "title": "Clear finished downloads", "hint": "history clear", "action": "post", "url": "/downloads/clear", "icon": "check"},
         {"kind": "page", "title": "Search Hugging Face", "url": "/search", "icon": "search"},
         {"kind": "page", "title": "Downloads", "url": "/downloads", "icon": "download"},
-        {"kind": "page", "title": "models.ini editor", "url": "/config", "icon": "file-cog"},
-        {"kind": "page", "title": "Containers", "url": "/containers", "icon": "server"},
+        {"kind": "page", "title": "Engines", "url": "/engines", "icon": "server"},
+        {"kind": "page", "title": "models.ini editor", "url": "/engines/llama", "icon": "file-cog"},
         {"kind": "page", "title": "Settings", "url": "/settings", "icon": "settings"},
         {"kind": "page", "title": "Overview / dashboard", "url": "/", "icon": "gauge"},
     ]

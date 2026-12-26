@@ -1,6 +1,5 @@
-{% if not backends %}
-<p class="text-sm text-slate-500 dark:text-slate-400">No llama containers configured (see <span class="font-mono">LLAMA_CONTAINERS</span> env).</p>
-{% else %}
+{# The card grid for ONE engine's backends; engines.html loops the groups and includes this
+   per engine, so the empty-state note lives there (per engine) rather than here. #}
 <div class="grid gap-4 md:grid-cols-2">
   {% for b in backends %}
   <div class="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
@@ -16,7 +15,7 @@
 
     {# ---- Strata: the card pin ----
        Only this engine gets a pin control here. A llama backend's placement is a models.ini
-       question (split-mode / main-gpu / tensor-split) and belongs on the config page with the
+       question (split-mode / main-gpu / tensor-split) and belongs on llama's engine page with the
        rest of the section; Strata has no section, so its one placement knob is the container's
        own and this is the only place it can live.
 
@@ -185,4 +184,3 @@
   </div>
   {% endfor %}
 </div>
-{% endif %}

@@ -183,7 +183,7 @@
          there is no reason to restrict this to powers of two. #}
       {% for n in range(1, 9) %}
       <button type="button"
-              hx-get="/config/section/{{ section_name }}/autoconfig?preset={{ rec.active_preset or 'balanced' }}&sessions={{ n }}&spec={{ rec.active_spec_profile }}&vision={{ vision_q | default("") }}"
+              hx-get="/engines/llama/section/{{ section_name }}/autoconfig?preset={{ rec.active_preset or 'balanced' }}&sessions={{ n }}&spec={{ rec.active_spec_profile }}&vision={{ vision_q | default("") }}"
               hx-target="#autoconfig-slot"
               hx-swap="innerHTML"
               class="inline-flex items-center gap-1 rounded-md border px-3 py-1.5 text-xs font-mono tabular-nums transition
@@ -216,7 +216,7 @@
       {% set active = (state == "on") == rec.vision %}
       {% set st = vc.get(state) %}
       <button type="button"
-              hx-get="/config/section/{{ section_name }}/autoconfig?preset={{ rec.active_preset or 'balanced' }}&sessions={{ rec.n_sessions }}&spec={{ rec.active_spec_profile }}&vision={{ state }}"
+              hx-get="/engines/llama/section/{{ section_name }}/autoconfig?preset={{ rec.active_preset or 'balanced' }}&sessions={{ rec.n_sessions }}&spec={{ rec.active_spec_profile }}&vision={{ state }}"
               hx-target="#autoconfig-slot"
               hx-swap="innerHTML"
               class="inline-flex items-center gap-2 rounded-md border px-3 py-1.5 text-xs transition
@@ -263,7 +263,7 @@
     <div class="grid gap-2 [grid-template-columns:repeat(auto-fit,minmax(11rem,1fr))]">
       {% for p in rec.presets %}
       <button type="button"
-              hx-get="/config/section/{{ section_name }}/autoconfig?preset={{ p.key }}&sessions={{ rec.n_sessions }}&spec={{ rec.active_spec_profile }}&vision={{ vision_q | default("") }}"
+              hx-get="/engines/llama/section/{{ section_name }}/autoconfig?preset={{ p.key }}&sessions={{ rec.n_sessions }}&spec={{ rec.active_spec_profile }}&vision={{ vision_q | default("") }}"
               hx-target="#autoconfig-slot"
               hx-swap="innerHTML"
               class="text-left rounded-md border px-3 py-2 transition"
@@ -588,7 +588,7 @@
       {% set _blocked = sp.needs_head and not _can_draft %}
       <button type="button"
               {% if not _blocked %}
-              hx-get="/config/section/{{ section_name }}/autoconfig?preset={{ rec.active_preset or 'balanced' }}&sessions={{ rec.n_sessions }}&spec={{ sp.key }}&vision={{ vision_q | default("") }}"
+              hx-get="/engines/llama/section/{{ section_name }}/autoconfig?preset={{ rec.active_preset or 'balanced' }}&sessions={{ rec.n_sessions }}&spec={{ sp.key }}&vision={{ vision_q | default("") }}"
               hx-target="#autoconfig-slot"
               hx-swap="innerHTML"
               {% else %}disabled{% endif %}

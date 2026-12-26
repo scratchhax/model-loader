@@ -212,5 +212,5 @@ def test_the_catalog_offers_install_for_every_tier_not_installed(web, monkeypatc
                   tier_by_tag={t.install_tag: t}, free={t.install_tag})
         return st
     monkeypatch.setattr(rs, "_strata_state", state)
-    html = web.get("/strata/models").text
+    html = web.get("/engines/strata").text
     assert f'name="repo_id" value="{REPO}"' in html and "upstream only" not in html

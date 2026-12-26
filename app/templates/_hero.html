@@ -129,7 +129,7 @@
         <h2 class="mt-1.5 font-mono text-xl font-semibold tracking-tight text-slate-500 sm:text-2xl">nothing loaded</h2>
         <p class="mt-1 text-[11px] text-slate-500">
           Under <span class="font-mono">--models-max 1</span> a backend holds one model and loads it on demand.
-          Send a request, or use Test prompt on the Containers page.
+          Send a request, or use Test prompt on the Engines page.
         </p>
         {% endif %}
       </div>
@@ -507,7 +507,7 @@
 {% if hero_others %}
 <div class="mt-3 flex flex-wrap gap-3">
   {% for o in hero_others %}
-  <a href="/containers"
+  <a href="/engines"
      class="flex min-w-0 flex-1 basis-56 items-center gap-2.5 rounded-2xl border border-slate-200 bg-white px-4 py-2.5
             transition-colors hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-950 dark:hover:bg-slate-900"
      title="{{ o.backend }} is also holding a model{% if o.live %} and is generating right now{% elif o.asleep %}, asleep with its VRAM released until the next request{% endif %}. Click for the container view.">

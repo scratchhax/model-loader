@@ -69,7 +69,7 @@ def router_set_default(engine: str = Form(...), model: str = Form("")) -> HTMLRe
         if settings.router_readonly:
             return _form_note(True, f"{tag} recorded as the Strata default. This instance is "
                                     f"read-only, so apply it from the live Model Loader's "
-                                    f"Strata tab ({fam} / {mdl})", label="noted, not applied")
+                                    f"Strata page ({fam} / {mdl})", label="noted, not applied")
         ok, msg = strata_router.apply_selection(fam, mdl, gguf_dir)
         return _form_note(ok, msg + ("; restart Strata to apply" if ok else ""),
                           label="saved, applies on next start")

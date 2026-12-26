@@ -4,7 +4,7 @@ import asyncio
 from pathlib import Path
 
 from fastapi import APIRouter, Request
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from .. import autoconfig, engine_controls, gguf_meta, ini, services, telemetry
 from ..config import settings
@@ -56,7 +56,7 @@ def _llama_restart_split() -> dict[str, list[str]]:
     return {"llama_backends": running, "llama_stopped": stopped}
 
 
-@router.get("/config", response_class=HTMLResponse)
+@router.get("/engines/llama", response_class=HTMLResponse)
 async def config_page(request: Request, saved: str = "", deleted: str = "", err: str = "", edit: str = "") -> HTMLResponse:
     flash = None
     if saved:
@@ -73,7 +73,7 @@ async def config_page(request: Request, saved: str = "", deleted: str = "", err:
     return templates.TemplateResponse("config.html", ctx)
 
 
-@router.get("/config/section/new", response_class=HTMLResponse)
+@router.get("/engines/llama/section/new", response_class=HTMLResponse)
 def config_section_new(request: Request, name: str = "") -> HTMLResponse:
     warn = None
     if not name:
@@ -134,16 +134,16 @@ def _gguf_hints_for(name: str) -> tuple[dict[str, str], list[str]]:
     return values, hints
 
 
-@router.get("/config/section/{name}/edit", response_class=HTMLResponse)
+@router.get("/engines/llama/section/{name}/edit", response_class=HTMLResponse)
 def config_section_edit(request: Request, name: str, reset: int = 0) -> HTMLResponse:
-    # This endpoint returns a PARTIAL, designed to be swapped into /config by HTMX. Reaching
+    # This endpoint returns a PARTIAL, designed to be swapped into /engines/llama by HTMX. Reaching
     # it by ordinary navigation (the "edit models.ini" link on a model page, a bookmark, a
     # refresh) renders the fragment with no base.html — so no stylesheet, no nav, just raw
     # form controls on white. Bounce those requests to the real page and let it open the
     # section instead.
     if request.headers.get("HX-Request", "").lower() != "true":
         from urllib.parse import quote
-        return Response(status_code=303, headers={"Location": f"/config?edit={quote(name)}"})
+        return Response(status_code=303, headers={"Location": f"/engines/llama?edit={quote(name)}"})
     vals = ini.get_section(name)
     if vals is None and not reset:
         return HTMLResponse(f"unknown section: {name}", status_code=404)
@@ -167,10 +167,10 @@ def config_section_edit(request: Request, name: str, reset: int = 0) -> HTMLResp
     })
 
 
-@router.post("/config/section/{name}")
+@router.post("/engines/llama/section/{name}")
 async def config_section_save(request: Request, name: str) -> Response:
     if not ini.valid_section_name(name):
-        return Response(status_code=200, headers={"HX-Redirect": f"/config?err=invalid+section+name+{name}"})
+        return Response(status_code=200, headers={"HX-Redirect": f"/engines/llama?err=invalid+section+name+{name}"})
     form = await request.form()
     values: dict[str, str] = {}
     for f in ini.ALL_FIELDS:
@@ -187,7 +187,7 @@ async def config_section_save(request: Request, name: str) -> Response:
     try:
         ini.upsert_section(name, values, extras)
     except Exception as e:  # noqa: BLE001
-        return Response(status_code=200, headers={"HX-Redirect": f"/config?err=save+failed:+{e}"})
+        return Response(status_code=200, headers={"HX-Redirect": f"/engines/llama?err=save+failed:+{e}"})
     # Whether a model can accept an image is decided here (by the presence of `mmproj`) but
     # enforced in OpenWebUI, which otherwise shows the image-upload control on everything and
     # only fails at inference with "image input is not supported". Push it across on every
@@ -208,11 +208,11 @@ async def config_section_save(request: Request, name: str) -> Response:
                 note = f"&note={msg}"
         except Exception:  # noqa: BLE001
             pass
-    return Response(status_code=200, headers={"HX-Redirect": f"/config?saved={name}{note}"})
+    return Response(status_code=200, headers={"HX-Redirect": f"/engines/llama?saved={name}{note}"})
 
 
 
-@router.get("/config/section/{name}/autoconfig", response_class=HTMLResponse)
+@router.get("/engines/llama/section/{name}/autoconfig", response_class=HTMLResponse)
 async def config_autoconfig(request: Request, name: str, preset: str = "",
                             sessions: int = 0, spec: str = "", vision: str = "") -> HTMLResponse:
     import json as _json
@@ -461,24 +461,24 @@ async def config_autoconfig(request: Request, name: str, preset: str = "",
     })
 
 
-@router.post("/config/section/{name}/rename")
+@router.post("/engines/llama/section/{name}/rename")
 async def config_section_rename(request: Request, name: str) -> Response:
     """Rename a preset. The section name IS the model id llama-server serves, so this is how
     you give a model a short, human name — `model =` keeps pointing at the same file."""
     form = await request.form()
     new = (form.get("new_name") or "").strip()
     if not new:
-        return Response(status_code=200, headers={"HX-Redirect": "/config?err=new+name+required"})
+        return Response(status_code=200, headers={"HX-Redirect": "/engines/llama?err=new+name+required"})
     if new == name:
-        return Response(status_code=200, headers={"HX-Redirect": f"/config?edit={new}"})
+        return Response(status_code=200, headers={"HX-Redirect": f"/engines/llama?edit={new}"})
     if not ini.valid_section_name(new):
         return Response(status_code=200,
-                        headers={"HX-Redirect": f"/config?err=invalid+name:+{new}"})
+                        headers={"HX-Redirect": f"/engines/llama?err=invalid+name:+{new}"})
     if new in ini.section_names():
         return Response(status_code=200,
-                        headers={"HX-Redirect": f"/config?err=section+already+exists:+{new}"})
+                        headers={"HX-Redirect": f"/engines/llama?err=section+already+exists:+{new}"})
     if not ini.rename_section(name, new):
-        return Response(status_code=200, headers={"HX-Redirect": "/config?err=rename+failed"})
+        return Response(status_code=200, headers={"HX-Redirect": "/engines/llama?err=rename+failed"})
 
     # Reconcile OpenWebUI's per-connection whitelists in ONE pass (each write restarts
     # open-webui, so doing this as two passes would cost two restarts).
@@ -506,14 +506,14 @@ async def config_section_rename(request: Request, name: str) -> Response:
     except Exception:  # noqa: BLE001 — renaming must succeed even if OpenWebUI is unreachable
         pass
 
-    return Response(status_code=200, headers={"HX-Redirect": f"/config?saved={new}&edit={new}"})
+    return Response(status_code=200, headers={"HX-Redirect": f"/engines/llama?saved={new}&edit={new}"})
 
 
-@router.post("/config/section/{name}/delete")
+@router.post("/engines/llama/section/{name}/delete")
 def config_section_delete(name: str) -> Response:
     ok = ini.delete_section(name)
     if not ok:
-        return Response(status_code=200, headers={"HX-Redirect": f"/config?err=no+such+section:+{name}"})
+        return Response(status_code=200, headers={"HX-Redirect": f"/engines/llama?err=no+such+section:+{name}"})
 
     # Removing the section is the moment the id stops being servable -- llama-server resolves
     # model ids out of models.ini, so from here OpenWebUI is offering something no backend can
@@ -533,4 +533,19 @@ def config_section_delete(name: str) -> Response:
         services.align_openwebui_capabilities()
     except Exception:  # noqa: BLE001 -- deleting a section must succeed even if OpenWebUI is down
         pass
-    return Response(status_code=200, headers={"HX-Redirect": f"/config?deleted={name}"})
+    return Response(status_code=200, headers={"HX-Redirect": f"/engines/llama?deleted={name}"})
+
+
+# ------------------------------------------------------------- v1 URLs (the editor moved)
+
+@router.api_route("/config", methods=["GET", "POST"], include_in_schema=False)
+@router.api_route("/config/{rest:path}", methods=["GET", "POST"], include_in_schema=False)
+def config_v1_redirect(request: Request, rest: str = "") -> RedirectResponse:
+    """v1's models.ini editor URLs, kept as 308s: in v2 the editor is llama.cpp's engine page
+    under the Engines umbrella. 308 rather than 302 so the method and body survive the hop - a
+    stale page still posting to /config/section/x saves - and the query string rides along
+    (?edit=, ?saved=, ?err=), which is how the page's own flash messages keep working."""
+    target = f"/engines/llama/{rest}" if rest else "/engines/llama"
+    if request.url.query:
+        target += f"?{request.url.query}"
+    return RedirectResponse(target, status_code=308)

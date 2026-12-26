@@ -7,8 +7,8 @@ import pytest
 from tests.test_routes_smoke import web  # noqa: F401 - the fixture: real app, empty box
 
 
-@pytest.mark.parametrize("url,engine", [("/strata/models", "strata"),
-                                        ("/config", "llama")])
+@pytest.mark.parametrize("url,engine", [("/engines/strata", "strata"),
+                                        ("/engines/llama", "llama")])
 def test_engine_page_has_its_own_row(web, url, engine):
     r = web.get(url)
     assert r.status_code == 200

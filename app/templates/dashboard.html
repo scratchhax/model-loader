@@ -24,7 +24,7 @@
     <a href="/search" class="inline-flex items-center gap-1.5 rounded-md bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 px-3 py-1.5 text-sm font-medium shadow-card hover:shadow-card-lg">
       {{ icon('search', 14) }} Search
     </a>
-    <a href="/config" class="inline-flex items-center gap-1.5 rounded-md border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-sm hover:bg-slate-100 dark:hover:bg-slate-800">
+    <a href="/engines/llama" class="inline-flex items-center gap-1.5 rounded-md border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-sm hover:bg-slate-100 dark:hover:bg-slate-800">
       {{ icon('file-cog', 14) }} models.ini
     </a>
   </div>
@@ -80,7 +80,7 @@
 {# ---------------- calm layer: the inventory ---------------- #}
 {# The backend list that used to lead this row is gone: every backend holding a card is on its
    card panel above with what it is doing, and the full list, idle ones included, is the
-   Containers page's job. Disk space went up into the box, beside the other capacities. #}
+   Engines page's job. Disk space went up into the box, beside the other capacities. #}
 <div class="mt-4 grid items-start gap-4 lg:grid-cols-2">
   <section class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 px-5 py-4 text-slate-800 dark:text-slate-200">
     <div class="flex items-baseline justify-between">
@@ -92,7 +92,7 @@
         <div class="font-mono text-4xl font-semibold leading-none tabular-nums text-slate-900 group-hover:text-sky-600 dark:text-slate-100 dark:group-hover:text-sky-400 transition-colors">{{ snap.ggufs | length }}</div>
         <div class="mt-1.5 text-[10px] uppercase tracking-[0.14em] text-slate-500">GGUFs on disk</div>
       </a>
-      <a href="/config" class="group">
+      <a href="/engines/llama" class="group">
         <div class="font-mono text-4xl font-semibold leading-none tabular-nums text-slate-900 group-hover:text-sky-600 dark:text-slate-100 dark:group-hover:text-sky-400 transition-colors">{{ ini_sections | length }}</div>
         <div class="mt-1.5 text-[10px] uppercase tracking-[0.14em] text-slate-500">configured</div>
       </a>

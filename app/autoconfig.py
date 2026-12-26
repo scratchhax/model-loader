@@ -1460,7 +1460,7 @@ def analyze(*,
             error="No GPU backend available to size against. Either no llama.cpp container was "
                   "discovered, or its VRAM probe returned 0 (CPU-only build, or nvidia-smi / "
                   "rocm-smi not usable inside the container) and the machine's own card totals "
-                  "were not readable from /sys/class/drm. Check the Containers page: a backend "
+                  "were not readable from /sys/class/drm. Check the Engines page: a backend "
                   "must appear there with a non-zero VRAM total before Autoconfig can plan. "
                   "This is not a statement about whether the model would fit.",
         )

@@ -157,16 +157,17 @@
          them. In a window 1600px or wider they all fit and the menu never shows. min-w-0 is still load-bearing: a flex item defaults to min-width:auto, and without
          it the nav refuses to shrink below its tabs and pushes the page wider than the window. #}
       {% set active = active_nav | default('') %}
+      {# v2 folded Strata, models.ini and Containers into this one umbrella: the engines ARE
+         the box's story, and the three tabs were three views of it. The nav is eight items
+         again; /engines, /engines/llama and /engines/strata all light it up. #}
       {% set nav_items = [
         ('/', 'dashboard', 'Overview', 'gauge'),
         ('/models', 'models', 'Models', 'layers-3'),
         ('/search', 'search', 'Search', 'search'),
-        ('/strata/models', 'strata', 'Strata', 'cpu'),
+        ('/engines', 'engines', 'Engines', 'server'),
         ('/router', 'router', 'Router', 'zap'),
-        ('/reports', 'reports', 'Reports', 'chart'),
         ('/downloads', 'downloads', 'Downloads', 'download'),
-        ('/config', 'config', 'models.ini', 'file-cog'),
-        ('/containers', 'containers', 'Containers', 'server'),
+        ('/reports', 'reports', 'Reports', 'chart'),
         ('/settings', 'settings', 'Settings', 'settings'),
       ] %}
       <nav id="main-nav" aria-label="Main" class="flex-1 min-w-0 flex items-center gap-0.5 text-sm">

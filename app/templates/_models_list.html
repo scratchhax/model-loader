@@ -151,7 +151,7 @@
               {% if r.is_alias %}
                 {# A model that exists only in models.ini. The section name is what you call
                    from OpenWebUI, so it is the headline and the file it runs is the detail. #}
-                <a href="/config/section/{{ r.id | urlencode }}/edit"
+                <a href="/engines/llama/section/{{ r.id | urlencode }}/edit"
                    class="font-mono text-[13px] truncate block hover:underline"
                    title="A models.ini section serving {{ g.display_name }} under this id, with its own settings. Click to open it.">{{ r.id }}</a>
               {% else %}
@@ -292,7 +292,7 @@
                                        text-slate-500 hover:text-slate-800 dark:hover:text-slate-100"
                   aria-expanded="false" title="Availability, ratings and paths">{{ icon('chevron-down', 13) }}</button>
           {% if r.configured %}
-          <a href="/config/section/{{ r.id | urlencode }}/edit"
+          <a href="/engines/llama/section/{{ r.id | urlencode }}/edit"
              class="inline-block rounded-md border border-slate-200 dark:border-slate-700 px-1.5 py-1
                     text-slate-500 hover:text-slate-800 dark:hover:text-slate-100"
              title="Open [{{ r.id }}] in models.ini — the settings that define this model">{{ icon('file-cog', 13) }}</a>
@@ -358,7 +358,7 @@
               {% if g.companion_name %}<span class="text-[11px] text-slate-500 dark:text-slate-400">· projector {{ g.companion_name }}</span>{% endif %}
               <a href="/model/{{ g.route_key }}" class="text-[11px] underline text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-100">file details</a>
               {% if r.configured %}
-              <a href="/config/section/{{ r.id | urlencode }}/edit" class="text-[11px] underline text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-100">edit [{{ r.id }}]</a>
+              <a href="/engines/llama/section/{{ r.id | urlencode }}/edit" class="text-[11px] underline text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-100">edit [{{ r.id }}]</a>
               {% endif %}
             </div>
 
@@ -367,7 +367,7 @@
               <span class="text-[10px] uppercase tracking-wide text-slate-400 w-[5.5rem] shrink-0">same file</span>
               <span class="text-[11px] text-slate-500 dark:text-slate-400">
                 also served as
-                {% for sid in r.siblings %}<a href="/config/section/{{ sid | urlencode }}/edit" class="font-mono underline">{{ sid }}</a>{% if not loop.last %}, {% endif %}{% endfor %}
+                {% for sid in r.siblings %}<a href="/engines/llama/section/{{ sid | urlencode }}/edit" class="font-mono underline">{{ sid }}</a>{% if not loop.last %}, {% endif %}{% endfor %}
                 — the same weights with their own settings, so they can be loaded, offered and rated separately.
               </span>
             </div>

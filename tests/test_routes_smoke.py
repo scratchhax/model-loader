@@ -74,8 +74,8 @@ PAGES = [
     ("/settings", "Settings"),
     ("/search", "Search Hugging Face"),
     ("/downloads", "Downloads"),
-    ("/config", "models.ini"),
-    ("/containers", ">Containers</h1>"),
+    ("/engines/llama", "models.ini"),
+    ("/engines", ">Engines</h1>"),
     ("/reports", ">Reports</h1>"),
 ]
 
@@ -134,24 +134,24 @@ def test_search_repo_page_groups_stubbed_files(web):
 
 
 def test_config_section_edit_redirects_without_hx(web):
-    r = web.get("/config/section/voice/edit", allow_redirects=False)
-    assert r.status_code == 303 and r.headers["location"].startswith("/config?edit=voice")
+    r = web.get("/engines/llama/section/voice/edit", allow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"].startswith("/engines/llama?edit=voice")
 
 
 def test_config_section_edit_unknown_is_404(web):
-    r = web.get("/config/section/ghost/edit", headers={"HX-Request": "true"})
+    r = web.get("/engines/llama/section/ghost/edit", headers={"HX-Request": "true"})
     assert r.status_code == 404
 
 
 def test_config_section_edit_form_for_seeded_section(web):
     ini.upsert_section("voice", {"model": "/models/voice/x.gguf", "alias": "voice"}, "")
-    r = web.get("/config/section/voice/edit", headers={"HX-Request": "true"})
+    r = web.get("/engines/llama/section/voice/edit", headers={"HX-Request": "true"})
     assert r.status_code == 200 and "<form" in r.text
 
 
 def test_autoconfig_panel_without_gguf(web):
     ini.upsert_section("voice", {"model": "/models/voice/x.gguf"}, "")
-    r = web.get("/config/section/voice/autoconfig")
+    r = web.get("/engines/llama/section/voice/autoconfig")
     assert r.status_code == 200 and "No GGUF found" in r.text
 
 
