@@ -176,4 +176,4 @@ async def search_repo(request: Request, repo_id: str) -> HTMLResponse:
         error = f"HF returned HTTP {e.response.status_code} for {repo_id}"
     except httpx.HTTPError as e:
         error = f"network error: {e}"
-    return templates.TemplateResponse("_repo_files.html", {"request": request, "repo_id": repo_id, "groups": groups, "error": error, "gated": gated, "foreign": foreign})
+    return templates.TemplateResponse("_repo_files.html", {"request": request, "repo_id": repo_id, "groups": groups, "error": error, "gated": gated, "foreign": foreign, "engine": "llama"})

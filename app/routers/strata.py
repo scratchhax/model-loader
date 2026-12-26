@@ -11,6 +11,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from .. import engine_controls, hf, services, strata_models
 from ..config import settings
 from ..downloader import manager
+from ..fit import _preset_estimates
 from ..utils import human_bytes
 from ..web import templates, _blocked_chip, _form_note, _QUEUED_CHIP
 
@@ -253,8 +254,85 @@ async def _strata_results_response(request: Request, q: str = "",
             error = f"network error: {e}"
     return templates.TemplateResponse("_strata_results.html", {
         "request": request, "rows": rows, "error": error, "avatars": avatars,
-        "installed": st["installed"], "free": st["free"], "slot_repo": st["slot_repo"],
         "installed_repos": st["installed_repos"], "browsed": not q.strip(),
+    })
+
+
+@router.get("/strata/search/repo/{repo_id:path}", response_class=HTMLResponse)
+async def strata_repo_detail(request: Request, repo_id: str) -> HTMLResponse:
+    """The expansion half of a Strata search row - the same lazy shape as llama's.
+
+    The row decides installable-vs-refused up front (that is what the whole Strata path pays
+    the per-repo file list for); the DETAIL is fetched only for the repo the user actually
+    expanded, exactly like /search/repo/{id} does for llama. The fragment is the llama one -
+    grouped files, sizes, fit verdicts, context estimates - with an Install button where llama
+    has Download, because installing a tier is what this engine does with a repo.
+
+    The inline expansion this replaced could not carry any of the header-derived detail: the
+    streams verdict and the context estimates need the GGUF header, and the row build does not
+    fetch that for every result. Paying it here, once, for the one repo being looked at, is
+    what makes the two engines' rows look and behave alike.
+    """
+    st = await asyncio.to_thread(_strata_state)
+    error: str = ""
+    gated: str = ""
+    groups: list[dict] = []
+    if not st["engine_up"]:
+        error = ("The Strata container is not running, so this repo cannot be classified. "
+                 "Start Strata from the overview and try again.")
+    else:
+        try:
+            detail = await hf.repo_detail(repo_id)
+            files = [{"path": f.path, "size": f.size} for f in detail.files]
+            matches = strata_models.classify_repo(files, st["tiers"], repo_id=repo_id)
+            if not matches:
+                error = _strata_refusal(files)
+            else:
+                # The header probe, the llama route's: one range-fetch of a single GGUF answers
+                # MoE-vs-dense (the streams verdict) and the context estimates for every tier at
+                # once - those fields are properties of the model, identical across its quants.
+                probe = next((f for f in detail.files
+                              if f.path.lower().endswith(".gguf")
+                              and "mmproj" not in f.path.lower()), None)
+                mmproj_sizes = [f.size for f in detail.files
+                                if "mmproj" in f.path.lower()]
+                mmproj_gb = (min(mmproj_sizes) / (1024 ** 3)) if mmproj_sizes else 0.0
+                summary = None
+                if probe:
+                    summary = await hf.gguf_header(repo_id, probe.path)
+                    # A gated repo lists its files publicly but refuses the weights, so
+                    # estimates would silently vanish with no explanation. Surface the reason.
+                    gated = hf.gated_reason(repo_id) if not summary else ""
+                for m in matches:
+                    t = m.tier
+                    holder = st["slot_repo"].get(t.install_tag, "")
+                    taken = t.install_tag in st["installed"]
+                    groups.append({
+                        # The tier's name is this engine's shard_base: the thing picked.
+                        "shard_base": t.model,
+                        "shard_total": len(m.files) if len(m.files) > 1 else None,
+                        "total_size_h": human_bytes(m.total_bytes),
+                        "total_size": m.total_bytes,
+                        "quant": None,  # the tier name already IS the quantisation
+                        "files": [{"path": f["src"], "size": f["size"],
+                                   "size_h": human_bytes(f["size"]), "quant": None}
+                                  for f in m.files],
+                        "fit_chips": services.vram_fit_chips(m.total_bytes, summary),
+                        "estimates": _preset_estimates(summary, m.total_bytes, mmproj_gb),
+                        "native_ctx": ((summary or {}).get("model") or {}).get("context_length") or 0,
+                        "warnings": m.warnings,
+                        "install": {"family": t.family, "model": t.model,
+                                    "mine": taken and holder == repo_id,
+                                    "taken": taken and holder != repo_id,
+                                    "holder": holder.split("/", 1)[0] if holder else ""},
+                    })
+        except httpx.HTTPStatusError as e:
+            error = f"HF returned HTTP {e.response.status_code} for {repo_id}"
+        except httpx.HTTPError as e:
+            error = f"network error: {e}"
+    return templates.TemplateResponse("_repo_files.html", {
+        "request": request, "repo_id": repo_id, "groups": groups, "error": error or None,
+        "gated": gated, "foreign": "", "engine": "strata",
     })
 
 

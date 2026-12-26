@@ -39,18 +39,19 @@
 </p>
 {% endif %}
 
-{# Structure, classes and the expand affordance are the Search page's, deliberately. Both
-   engine views search one Hub, so a repo should look and behave the same in both; the only
-   thing that may differ is what the expansion CONTAINS, because that is the only real
-   difference between the engines - llama picks a file, Strata picks a quant tier. Unlike the
-   llama view this needs no request to expand: the tiers were already classified when the row
-   was built.
+{# Structure, classes and the expand affordance are the Search page's, deliberately - and now
+   so is the expansion MECHANISM: both engines lazy-load the row's detail from an endpoint
+   (/search/repo/{id} vs /strata/search/repo/{id}) and render it with the SAME fragment, so a
+   repo looks and behaves the same in both filters. The only difference is what the fragment's
+   action button does: llama downloads a file, Strata installs a tier.
 
-   Refusals used to be full-size rows here too. On an empty search most of the list was then
-   dead weight - the engine serves one architecture in pinned quants, so most of the Hub's
-   copies of it are not installable - and a page that is mostly "no" reads as a broken search.
-   They keep their place in the Hub's order, their reasons and their links, but behind one
-   collapsed line: reference, not something to scan. #}
+   The strata expansion used to render inline from the row's own classification. That was
+   instant but thin - the header-derived detail that made the llama view worth opening (fit
+   verdicts, context estimates, the shard breakdown) could not be there, because the row build
+   does not fetch the GGUF header for every result. Same trade the llama row makes: pay once,
+   for the one repo being looked at.
+
+   Refusals stay behind one collapsed line below: reference, not something to scan. #}
 <ul class="space-y-3">
   {% for row in installable %}
   {# Read from provenance, NOT from the matched tiers: an installed pack whose tier the current
@@ -83,56 +84,24 @@
           </div>
         </div>
       </div>
-
-      <button @click="expanded = !expanded"
+      <button hx-get="/strata/search/repo/{{ row.repo.id }}"
+              hx-target="#repo-{{ loop.index }}"
+              hx-swap="innerHTML"
+              hx-trigger="click once"
+              hx-indicator="#ind-{{ loop.index }}"
+              @click="expanded = !expanded"
               class="inline-flex items-center gap-1.5 shrink-0 rounded-md border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs hover:bg-slate-50 dark:hover:bg-slate-800">
         <span :class="expanded ? 'rotate-90' : ''" class="transition-transform">{{ icon('chevron-right', 12) }}</span>
         <span x-text="expanded ? 'Hide quants' : 'Show quants'">Show quants</span>
         <span class="text-slate-400">({{ row.matches | length }})</span>
       </button>
     </div>
-
-    {% if row.matches %}
-    <div x-show="expanded" x-cloak class="px-4 pb-4 pt-0">
-      <div class="flex flex-wrap gap-1.5">
-      {% for m in row.matches %}
-        {# "slot taken" conflated two different facts: that YOU already installed this repo into
-           that slot, and that a DIFFERENT repo holds it. The first means "you have this", the
-           second means "pick another tier" - opposite actions, so they get opposite words. #}
-        {% set holder = slot_repo.get(m.tier.install_tag, '') %}
-        {% set taken = m.tier.install_tag in installed %}
-        {% set mine = taken and holder == row.repo.id %}
-        <form hx-post="/strata/install" hx-swap="outerHTML" class="inline">
-          <input type="hidden" name="repo_id" value="{{ row.repo.id }}">
-          <input type="hidden" name="family" value="{{ m.tier.family }}">
-          <input type="hidden" name="model" value="{{ m.tier.model }}">
-          <button {% if taken %}disabled{% endif %}
-            title="{{ m.files|length }} shard(s){% if m.mmproj %} + vision encoder{% endif %} → slot {{ m.tier.install_tag }}{% if mine %} — you installed this repo here{% elif taken %} — occupied by {{ holder or 'another model' }}{% endif %}"
-            class="rounded-md border px-2 py-1 text-xs
-                   {% if taken %}cursor-not-allowed border-slate-200 dark:border-slate-700 text-slate-400
-                   {% else %}border-slate-300 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700{% endif %}">
-            {{ m.tier.model }}
-            <span class="text-slate-400">{{ (m.total_bytes / 1e9)|round(1) }} GB</span>
-            {% if mine %}<span class="text-emerald-600 dark:text-emerald-400">· installed</span>
-            {% elif taken %}<span class="text-slate-400">· slot held by {{ holder.split('/')[0] if holder else 'another model' }}</span>
-            {% else %}<span class="text-slate-400">· {{ m.tier.install_tag }}</span>{% endif %}
-          </button>
-        </form>
-      {% endfor %}
-      </div>
-
-      {% for m in row.matches %}
-        {% for w in m.warnings %}
-          <p class="mt-2 text-xs text-amber-700 dark:text-amber-400">{{ m.tier.model }}: {{ w }}</p>
-        {% endfor %}
-      {% endfor %}
-
-      <p class="mt-2 text-xs text-slate-500 dark:text-slate-400">
-        Sizes are the whole shard set. Anything already on disk with a matching content hash is
-        linked rather than downloaded, so the queued figure is often much smaller.
-      </p>
+    <div id="ind-{{ loop.index }}" class="htmx-indicator px-4 pb-3 space-y-2">
+      <div class="skeleton h-4 w-3/4"></div>
+      <div class="skeleton h-4 w-1/2"></div>
+      <div class="skeleton h-4 w-2/3"></div>
     </div>
-    {% endif %}
+    <div id="repo-{{ loop.index }}" x-show="expanded" x-cloak></div>
   </li>
   {% endfor %}
 </ul>

@@ -50,21 +50,22 @@ def test_the_nav_says_search(web):
 
 # ------------------------------------------------- what the strata filter's rows look like
 
-def _stub_strata_search(monkeypatch):
+def _stub_strata_search(monkeypatch, installed=None, slot_repo=None):
     """Strata up, with one installable repo (the hash-pinned Unsloth family) and one refused.
 
     The refused repo holds no Qwen3.8-Flash-Next file, so the engine's classification - not a
     name hint - decides it: it can never match a tier, whatever the Hub returns for it.
+    `installed`/`slot_repo` override the slot state the expansion's button vocabulary reads.
     """
     from tests.test_strata_catalog_install import NAMES, REPO, unsloth
     from app.routers import strata as rs
 
     tiers = [unsloth()]
     monkeypatch.setattr(rs, "_strata_state", lambda: {
-        "tiers": tiers, "installed": {}, "downloaded": {},
+        "tiers": tiers, "installed": installed or {}, "downloaded": {},
         "free": {t.install_tag for t in tiers},
         "tier_by_tag": {t.install_tag: t for t in tiers},
-        "engine_up": bool(tiers), "slot_repo": {}, "installed_repos": set(),
+        "engine_up": bool(tiers), "slot_repo": slot_repo or {}, "installed_repos": set(),
     })
 
     async def one(query="", limit=30, sort="downloads"):
@@ -87,6 +88,12 @@ def _stub_strata_search(monkeypatch):
     monkeypatch.setattr(hf, "repo_detail", detail)
 
 
+async def _fake_header(repo_id, path):
+    """A GGUF header good enough for the fit verdicts: an MoE of the architecture Strata runs."""
+    return {"model": {"context_length": 262144, "expert_count": 128},
+            "arch": "qwen3.8-flash-next"}
+
+
 def test_strata_refusals_collapse_behind_one_line(web, monkeypatch):
     # Strata serves one architecture in pinned quants, so most of the Hub's copies of it are
     # refused. They used to be full-size rows: on an empty search most of the list was dead
@@ -94,9 +101,12 @@ def test_strata_refusals_collapse_behind_one_line(web, monkeypatch):
     # their reasons and their links - behind one collapsed line.
     _stub_strata_search(monkeypatch)
     html = web.get("/search/results?engine=strata").text
-    # The installable row keeps the Search page's expand affordance and its install form.
+    # The installable row keeps the Search page's expand affordance - and now the llama row's
+    # MECHANISM too: the detail lazy-loads from /strata/search/repo/{id}, so the row itself
+    # carries no install form. The fragment does, once fetched (see below).
     assert "Show quants" in html
-    assert html.count('hx-post="/strata/install"') == 1
+    assert 'hx-get="/strata/search/repo/unsloth/Qwen3.8-Flash-Next-GGUF"' in html
+    assert 'hx-post="/strata/install"' not in html
     # The refusal is still on the page, with its reason - but as one collapsed line, not a row.
     assert "1 repo is not installable on Strata" in html
     assert "Show the reasons" in html
@@ -143,3 +153,69 @@ def test_a_search_where_nothing_is_installable_says_so(web, monkeypatch):
     assert "None of the 1 repo is installable on Strata" in html
     assert "1 repo is not installable on Strata" in html
     assert "Show quants" not in html
+
+
+def test_strata_row_expansion_is_the_lama_shape(web, monkeypatch):
+    # The universal row: both engines lazy-load the expansion from an endpoint and render it
+    # with the SAME fragment. Strata's carries an Install button where llama has Download -
+    # and the header-derived detail (fit verdict, context estimates, shard breakdown) that
+    # made the llama view worth opening. The old inline chips could not carry any of it:
+    # the row build does not fetch the GGUF header for every result.
+    from tests.test_strata_catalog_install import REPO
+    _stub_strata_search(monkeypatch)
+    monkeypatch.setattr(hf, "gguf_header", _fake_header)
+    # Deterministic machine verdicts: the empty box has no backends, so the real chips are [].
+    monkeypatch.setattr("app.services.vram_fit_chips",
+                        lambda size, summary=None: [
+                            {"name": "strata", "vram_gb": 24.0, "verdict": "fits",
+                             "ratio_pct": 50}])
+    monkeypatch.setattr("app.routers.strata._preset_estimates",
+                        lambda summary, size, mmproj=0.0: [
+                            {"key": "balanced", "label": "Balanced", "ctx": 32768, "ctx_h": "32K",
+                             "gpu_layers": 40, "total_layers": 48, "speed_pct": 90,
+                             "offload": False}])
+    html = web.get(f"/strata/search/repo/{REPO}").text
+    assert "UD-Q4_K_XL" in html                  # the tier's name heads the group
+    assert "4 shards" in html                    # the shard count, as the llama groups show
+    assert "00001-of-00004" in html              # the shard breakdown
+    assert "strata (24.0G)" in html              # the machine verdict
+    assert "est. context" in html and "32K" in html   # the context estimate
+    assert 'hx-post="/strata/install"' in html   # Install where llama has Download
+    assert 'name="repo_id" value="unsloth/Qwen3.8-Flash-Next-GGUF"' in html
+    assert 'name="family" value="unsloth"' in html
+    assert 'name="model" value="UD-Q4_K_XL"' in html
+
+
+def test_strata_expansion_says_who_holds_the_slot(web, monkeypatch):
+    # The slot vocabulary the inline chips carried, kept in the universal fragment: "installed"
+    # (YOU put this repo there) and "slot held by X" (somebody else did) are opposite facts and
+    # get opposite words - and neither offers an install form.
+    from tests.test_strata_catalog_install import REPO, unsloth
+    tag = unsloth().install_tag
+    monkeypatch.setattr(hf, "gguf_header", _fake_header)
+
+    _stub_strata_search(monkeypatch, installed={tag: "any"}, slot_repo={tag: "other/repo"})
+    html = web.get(f"/strata/search/repo/{REPO}").text
+    assert "slot held by other" in html
+    assert 'hx-post="/strata/install"' not in html
+
+    _stub_strata_search(monkeypatch, installed={tag: "any"}, slot_repo={tag: REPO})
+    html = web.get(f"/strata/search/repo/{REPO}").text
+    assert "installed" in html
+    assert 'hx-post="/strata/install"' not in html
+
+
+def test_strata_expansion_answers_with_a_reason_not_an_empty_fragment(web, monkeypatch):
+    # The endpoint refuses the way the row does: engine down says so; a repo that classifies
+    # to nothing carries its refusal reason, not a blank expansion.
+    from tests.test_strata_catalog_install import REPO
+    from app.routers import strata as rs
+
+    monkeypatch.setattr(rs, "_strata_state", lambda: {
+        "tiers": [], "installed": {}, "downloaded": {}, "free": set(), "tier_by_tag": {},
+        "engine_up": False, "slot_repo": {}, "installed_repos": set()})
+    assert "not running" in web.get(f"/strata/search/repo/{REPO}").text
+
+    _stub_strata_search(monkeypatch)
+    html = web.get("/strata/search/repo/someone/Qwen-Other-Quants").text
+    assert "not Qwen3.8-Flash-Next" in html
