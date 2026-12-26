@@ -82,6 +82,17 @@ class TestMachine:
                      "machine-node-disk", "machine-node-gpu"):
             assert f'id="{node}"' in html
         assert "prefers-reduced-motion" in html
+        # The pulse colours are the labels' colours: reads green, writes purple, the bus
+        # amber, PCIe sky - a dot and the word it describes are never two colours apart.
+        assert 'b: "ram", off: -2.5, color: "#34d399"' in html
+        assert 'b: "disk", off: -2.5, color: "#a78bfa"' in html
+        assert 'b: "cpu", off: 0, color: "#fbbf24"' in html
+        assert 'b: "gpu", off: 0, color: "#38bdf8"' in html
+        # The poll patches the coloured sub lines as MARKUP - their words are spans - so a
+        # textContent write would leave the tags showing as text on every poll.
+        assert 'rich("machine-disk-sub", d.disk && d.disk.sub)' in html
+        assert 'rich("machine-ram-sub", d.ram && d.ram.sub)' in html
+        assert 'rich("machine-cpu-sub", d.cpu && d.cpu.sub)' in html
 
     def test_the_units_are_draggable_and_the_wires_follow(self, monkeypatch):
         html = _machine_html(monkeypatch)
@@ -97,6 +108,25 @@ class TestMachine:
         # layouts, picked by the same orientation query the stage height uses.
         assert "(orientation: portrait)" in html
         assert "wide:" in html and "stack:" in html
+
+    def test_the_stage_resizes_to_the_arrangement(self, monkeypatch):
+        html = _machine_html(monkeypatch)
+        # After a drag - and on load with a saved arrangement, and on an orientation change -
+        # the stage's height is recomputed from the union of the cards and the tops
+        # re-expressed against it, so the panel hugs what the user arranged. Between drags
+        # it only grows: a chip wrapping to a second line must not make it breathe.
+        assert "fitStage(true)" in html and "fitStage(false)" in html
+        assert "stage.style.height" in html and "getBoundingClientRect" in html
+
+    def test_the_unit_cards_do_not_breathe_with_their_text(self, monkeypatch):
+        html = _machine_html(monkeypatch)
+        # The readings wrap: a models disk's nine-device total runs two lines where an idle
+        # box's is one, and the strata arena note comes and goes with the container. Every
+        # unit's sub line reserves the same two lines, so a card's size never depends on
+        # what its text happens to say - and the stage, which hugs the cards, is stable too.
+        assert html.count("line-clamp-2 h-[2.75em]") == 3
+        # The thermals never wrap either: they are one line beside a truncating name.
+        assert 'id="machine-gpu-0-therm"' in html and "whitespace-nowrap" in html
 
 
 class TestBoxBar:

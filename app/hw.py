@@ -1293,6 +1293,53 @@ def disk_io_rates() -> dict:
     return out
 
 
+# ---------- RAM I/O ----------
+# The page cache is RAM's IO: reads land here on their way from disk to a process, writes
+# leave here on their way back out. pgpgin/pgpgout count exactly that traffic in kB. (Swap
+# paging is a different number and sits at zero on a box that is not dying; the page cache
+# is the flow the disk-RAM wires actually carry, so it is what the RAM node says.)
+_MEM_IO_CACHE: dict = {}
+
+
+def _vmstat() -> dict[str, int]:
+    out: dict[str, int] = {}
+    try:
+        text = Path("/proc/vmstat").read_text(encoding="utf-8")
+    except OSError:
+        return out
+    for line in text.splitlines():
+        f = line.split()
+        if len(f) == 2:
+            try:
+                out[f[0]] = int(f[1])
+            except ValueError:
+                pass
+    return out
+
+
+def host_mem_io_rates() -> dict:
+    """Page-cache read/write MB/s through RAM since the previous call, zeros on the first.
+
+    The same delta-sampler contract as disk_io_rates: whoever asks first seeds the counters.
+    """
+    out = {"read_mbps": 0.0, "write_mbps": 0.0}
+    v = _vmstat()
+    if "pgpgin" not in v:
+        return out
+    now = time.time()
+    prev = _MEM_IO_CACHE.get("v")
+    _MEM_IO_CACHE["v"] = (now, (v["pgpgin"], v["pgpgout"]))
+    if prev is None:
+        return out
+    dt = now - prev[0]
+    if dt <= 0.05:
+        return out
+    d = [max(0, v["pgpgin"] - prev[1][0]), max(0, v["pgpgout"] - prev[1][1])]
+    out["read_mbps"] = round(d[0] * 1024 / 1e6 / dt, 1)
+    out["write_mbps"] = round(d[1] * 1024 / 1e6 / dt, 1)
+    return out
+
+
 def host_disk_gb(path: Path | str) -> tuple[float, float]:
     """(free, total) GiB for the filesystem holding `path`. (0.0, 0.0) if it cannot be read.
 

@@ -682,11 +682,22 @@ async def machine_data() -> dict:
     return await asyncio.to_thread(_machine_payload, llm)
 
 
+# The IO vocabulary: a READ is green and a WRITE is purple, and the pulse wires carry exactly
+# those colours (the read wire runs disk into RAM, the write wire back out). The memory bus to
+# CPU is amber, PCIe to GPU sky. Every label below is coloured with the pulse it describes, so
+# a number on a card and the dots running its wire are the same colour saying the same thing.
+_RD = "text-emerald-600 dark:text-emerald-400"
+_WT = "text-violet-600 dark:text-violet-400"
+_LO = "text-amber-600 dark:text-amber-400"
+_SK = "text-sky-600 dark:text-sky-400"
+
+
 def _machine_payload(llm: dict[str, dict], strip: dict | None = None) -> dict:
     """The machine diagram's whole contract in one dict: what each unit shows, and the rate
     its inbound pulses travel at. Built on _cards_context so the GPU node's chips and the
     card panels it replaced agree about who is on which card; the chips are rendered HERE,
-    once, and handed to the browser as a string so first paint and poll cannot disagree."""
+    once, and handed to the browser as a string so first paint and poll cannot disagree.
+    The sub lines are HTML: their words are coloured with the pulse they describe."""
     ctx = _cards_context(llm, strip)
     load = hw.host_load()
     ram_total = hw.host_ram_gb()
@@ -694,6 +705,7 @@ def _machine_payload(llm: dict[str, dict], strip: dict | None = None) -> dict:
     ram_used = max(0.0, ram_total - ram_avail)
     arena = hw.strata_arena_gb()
     disk = hw.disk_io_rates()
+    mem = hw.host_mem_io_rates()
     gpus = []
     for i, p in enumerate(ctx["panels"]):
         c = p["card"]
@@ -722,14 +734,24 @@ def _machine_payload(llm: dict[str, dict], strip: dict | None = None) -> dict:
     gpu_rate = max((g["rate"] for g in gpus), default=0.0)
     return {
         "cpu": {"num": f"{cpu_pct:.0f}%",
-                "sub": f"load {load['load1']:.2f} · {load['cores']} cores"},
+                "sub": (f'<span class="{_LO}">load</span> '
+                        f"{load['load1']:.2f} · {load['cores']} cores")},
+        # RAM's headline number is occupancy - how much of the box is spoken for - and its
+        # sub line is the page-cache traffic through it, coloured like the wires that carry
+        # it: the same read green and write purple as the disk node, because it IS the disk
+        # node's traffic, counted where it lands.
         "ram": {"num": f"{ram_used:.1f}/{ram_total:.0f} GB" if ram_total else "no reading",
-                "sub": ((f"{100.0 * ram_used / ram_total:.0f}% in use"
+                "sub": ((f'<span class="{_RD}">read {mem["read_mbps"]:.1f} MB/s</span>'
+                         f' · <span class="{_WT}">write {mem["write_mbps"]:.1f} MB/s</span>'
                          + (f" · {arena:.0f} GB pinned by strata" if arena else ""))
                         if ram_total else "meminfo is not answering")},
         "disk": {"num": f"{disk['read_mbps']:.1f} MB/s",
-                 "sub": (f"read · {disk['write_mbps']:.1f} MB/s write · "
-                         f"{disk['iops']:.0f} iops · {disk['device'] or 'no device'}")},
+                 "sub": (f'<span class="{_RD}">read</span> · '
+                         f'<span class="{_RD}">{disk["read_mbps"]:.1f} MB/s</span>'
+                         f' · <span class="{_WT}">write</span> · '
+                         f'<span class="{_WT}">{disk["write_mbps"]:.1f} MB/s</span>'
+                         f' · {disk["iops"]:.0f} iops'
+                         f' · {disk["device"] or "no device"}')},
         "gpus": gpus,
         "gpu_rate": gpu_rate,
         "rates": {

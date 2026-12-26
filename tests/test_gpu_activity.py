@@ -231,6 +231,8 @@ def _wire(monkeypatch, comfy=None):
     monkeypatch.setattr(overview.hw, "strata_arena_gb", lambda: 0.0)
     monkeypatch.setattr(overview.hw, "disk_io_rates", lambda: {
         "read_mbps": 12.0, "write_mbps": 3.0, "iops": 40.0, "device": "nvme0n1"})
+    monkeypatch.setattr(overview.hw, "host_mem_io_rates", lambda: {
+        "read_mbps": 3.0, "write_mbps": 0.4})
 
 
 LLM = {"llama-gpu0": {"model": "gemma-4-12b-it-IQ4_NL", "loading": False, "asleep": False,

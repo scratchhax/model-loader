@@ -11,6 +11,11 @@
   utilisation rises. The old per-card panels' sparklines and tenant rows live on the
   Engines pages now; this box answers "what is the machine doing" at a glance.
 
+  The colours are one vocabulary: a READ is green and a WRITE is purple, on the wires that
+  carry them and in the words on the cards (the disk node's read/write, RAM's page-cache
+  read/write); the memory bus to CPU is amber, PCIe to GPU sky. A dot's colour and the
+  label it describes are always the same colour.
+
   The units are MOVEABLE: grab one and drag, the wires follow (every path is recomputed
   from the live node centres each frame, so a wire always meets the card it serves), and
   the arrangement survives a reload in localStorage. The defaults read the orientation:
@@ -20,6 +25,12 @@
   The cards are near-opaque on purpose. The wires run centre-to-centre, so with the old
   translucent glass every wire showed through the box it connected to; opaque cards hide
   the inner half and the wire reads as meeting the edge.
+
+  Nothing here changes size with its own text: every unit's sub line reserves the same two
+  lines (line-clamp-2 at a fixed height), because the readings wrap - a models disk's nine
+  device total runs two lines where an idle box's is one, and the strata arena note comes
+  and goes with the container. A card that grows with its text drags the stage with it,
+  since the stage hugs the cards, and the whole box breathes on every poll.
 
   Mechanics: rendered once on page load (the dashboard fetches it with hx-trigger="load"),
   then a small script polls /machine/data every second and patches the numbers, bar widths
@@ -55,7 +66,7 @@
           {{ icon('hard-drive', 11) }} Disk
         </div>
         <div id="machine-disk-num" class="mt-0.5 font-mono text-lg font-semibold tabular-nums text-slate-900 dark:text-slate-100">{{ disk.num }}</div>
-        <div id="machine-disk-sub" class="text-[10px] leading-snug tabular-nums text-slate-500 dark:text-slate-400">{{ disk.sub }}</div>
+        <div id="machine-disk-sub" class="line-clamp-2 h-[2.75em] text-[10px] leading-snug tabular-nums text-slate-500 dark:text-slate-400">{{ disk.sub | safe }}</div>
       </div>
     </div>
 
@@ -67,7 +78,7 @@
           {{ icon('memory-stick', 11) }} RAM
         </div>
         <div id="machine-ram-num" class="mt-0.5 font-mono text-lg font-semibold tabular-nums text-slate-900 dark:text-slate-100">{{ ram.num }}</div>
-        <div id="machine-ram-sub" class="text-[10px] leading-snug tabular-nums text-slate-500 dark:text-slate-400">{{ ram.sub }}</div>
+        <div id="machine-ram-sub" class="line-clamp-2 h-[2.75em] text-[10px] leading-snug tabular-nums text-slate-500 dark:text-slate-400">{{ ram.sub | safe }}</div>
       </div>
     </div>
 
@@ -79,7 +90,7 @@
           {{ icon('cpu', 11) }} CPU
         </div>
         <div id="machine-cpu-num" class="mt-0.5 font-mono text-lg font-semibold tabular-nums text-slate-900 dark:text-slate-100">{{ cpu.num }}</div>
-        <div id="machine-cpu-sub" class="text-[10px] leading-snug tabular-nums text-slate-500 dark:text-slate-400">{{ cpu.sub }}</div>
+        <div id="machine-cpu-sub" class="line-clamp-2 h-[2.75em] text-[10px] leading-snug tabular-nums text-slate-500 dark:text-slate-400">{{ cpu.sub | safe }}</div>
       </div>
     </div>
 
@@ -99,21 +110,21 @@
             <span class="truncate font-mono text-[10px] text-slate-500 dark:text-slate-400"
                   title="{{ g.name }}">GPU {{ g.index }} · {{ g.name | replace('NVIDIA GeForce ', '') | replace('AMD Radeon ', '') }}</span>
             <span id="machine-gpu-{{ g.idx }}-therm"
-                  class="shrink-0 text-[10px] tabular-nums text-slate-400 dark:text-slate-500">{{ g.therm_txt }}</span>
+                  class="shrink-0 whitespace-nowrap text-[10px] tabular-nums text-slate-400 dark:text-slate-500">{{ g.therm_txt }}</span>
           </div>
           <div class="mt-1 flex items-center gap-2" title="compute utilisation, last sample">
             <div class="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
               <div id="machine-gpu-{{ g.idx }}-barfill" class="h-full rounded-full transition-all duration-1000 ease-linear"
                    style="width: {{ g.util }}%; background: {{ g.bar_color }};"></div>
             </div>
-            <span id="machine-gpu-{{ g.idx }}-num" class="w-9 shrink-0 text-right font-mono text-[11px] tabular-nums text-slate-600 dark:text-slate-300">{{ '%.0f' % g.util }}%</span>
+            <span id="machine-gpu-{{ g.idx }}-num" class="w-9 shrink-0 text-right font-mono text-[11px] tabular-nums text-sky-600 dark:text-sky-400">{{ '%.0f' % g.util }}%</span>
           </div>
           <div class="mt-1 flex items-center gap-2" title="VRAM resident">
             <div class="h-1 w-24 shrink-0 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
               <div id="machine-gpu-{{ g.idx }}-vbarfill" class="h-full rounded-full bg-sky-500 transition-all duration-1000 ease-linear"
                    style="width: {{ g.vram_pct }}%;"></div>
             </div>
-            <span id="machine-gpu-{{ g.idx }}-vram" class="text-[10px] tabular-nums text-slate-500 dark:text-slate-400">{{ g.vram_txt }}</span>
+            <span id="machine-gpu-{{ g.idx }}-vram" class="text-[10px] tabular-nums text-sky-600 dark:text-sky-400">{{ g.vram_txt }}</span>
           </div>
           <div id="machine-gpu-{{ g.idx }}-chips" class="mt-1.5 flex flex-wrap gap-1">{{ g.chips_html | safe }}</div>
         </div>
@@ -160,18 +171,20 @@
       var stage = document.getElementById("machine-stage");
       if (!stage) return;
       var layer = document.getElementById("machine-pulses");
-      var COLOR = { disk: "#34d399", ram: "#a78bfa", cpu: "#fbbf24", gpu: "#38bdf8" };
       var UNITS = ["disk", "ram", "cpu", "gpu"];
       var els = {};
       UNITS.forEach(function (k) { els[k] = document.getElementById("machine-unit-" + k); });
 
       // Each path carries pulses INTO its destination unit; the rate is that unit's. The
       // offsets separate the disk<->ram pair into two visible wires running the same way.
+      // The colours are the labels' colours: a read is green and a write is purple, on the
+      // wires that carry them and in the words on the cards; the memory bus is amber and
+      // PCIe sky. A dot's colour says what runs along its wire.
       var EDGES = [
-        { a: "disk", b: "ram", off: -2.5 },
-        { a: "ram", b: "disk", off: -2.5 },
-        { a: "ram", b: "cpu", off: 0 },
-        { a: "ram", b: "gpu", off: 0 },
+        { a: "disk", b: "ram", off: -2.5, color: "#34d399" },   // a read: disk into RAM
+        { a: "ram", b: "disk", off: -2.5, color: "#a78bfa" },   // a write: RAM back out
+        { a: "ram", b: "cpu", off: 0, color: "#fbbf24" },       // the memory bus
+        { a: "ram", b: "gpu", off: 0, color: "#38bdf8" },       // PCIe
       ].map(function (e) {
         e.path = document.getElementById("e-" + e.a + "-" + e.b);
         e.len = 1;
@@ -194,14 +207,57 @@
         var d = portrait.matches ? LAYOUTS.stack : LAYOUTS.wide;
         UNITS.forEach(function (k) {
           var p = saved[k] || d[k];
-          p = [Math.min(90, Math.max(10, p[0])), Math.min(92, Math.max(8, p[1]))];
+          p = [Math.min(90, Math.max(8, p[0])), Math.min(94, Math.max(3, p[1]))];
           els[k].style.left = p[0] + "%";
           els[k].style.top = p[1] + "%";
         });
       }
       place();
-      if (portrait.addEventListener) portrait.addEventListener("change", place);
-      else if (portrait.addListener) portrait.addListener(place);   // older Safari
+
+      // ---- the box hugs the arrangement ----
+      // The stage is only as tall as the units need: after a drag (and on load, with a saved
+      // arrangement, and whenever an orientation change puts it back) the stage's height is
+      // recomputed from the union of the cards and every top is re-expressed against it, so
+      // nothing hangs out of the panel and no dead space is left above or below. Between
+      // drags the stage only GROWS, never shrinks: chips wrapping to a second line must not
+      // make the box breathe in and out with every poll. The first fit waits for the first
+      // poll rather than running here: the stylesheet that gives the stage its height arrives
+      // a frame after this script runs, and a fit against an unstyled stage measures nothing.
+      var fitted = false;
+      function fitStage(force) {
+        var s = stage.getBoundingClientRect();
+        if (s.height < 40) return;   // not laid out yet: an unstyled stage measures as nothing
+        var top = Infinity, bot = -Infinity;
+        UNITS.forEach(function (k) {
+          var r = els[k].getBoundingClientRect();
+          top = Math.min(top, r.top - s.top);
+          bot = Math.max(bot, r.bottom - s.top);
+        });
+        if (!isFinite(top) || !isFinite(bot)) return;
+        var pad = 10;
+        var need = Math.round(bot - top + pad * 2);
+        var grow = need > s.height + 6;
+        if (!grow && !(force && need < s.height - 24)) return;
+        var h = Math.max(280, Math.min(760, need));
+        stage.style.height = h + "px";
+        UNITS.forEach(function (k) {
+          var r = els[k].getBoundingClientRect();
+          var dy = r.top - s.top - top + pad;
+          var p = [parseFloat(els[k].style.left) || 50,
+                   Math.round(dy / h * 1000) / 10];
+          saved[k] = p;
+          els[k].style.top = p[1] + "%";
+        });
+      }
+      fitStage(true);
+
+      function reorient() {
+        stage.style.height = "";        // let the orientation's CSS height apply again
+        place();
+        fitStage(true);
+      }
+      if (portrait.addEventListener) portrait.addEventListener("change", reorient);
+      else if (portrait.addListener) portrait.addListener(reorient);   // older Safari
 
       // ---- dragging: the wires follow because every frame recomputes them ----
       UNITS.forEach(function (k) {
@@ -226,7 +282,8 @@
             el.removeEventListener("pointermove", move);
             el.removeEventListener("pointerup", up);
             el.removeEventListener("pointercancel", up);
-            try { localStorage.setItem(STORE, JSON.stringify(saved)); } catch (err) {}
+            fitStage(true);          // the box hugs where the unit was dropped...
+            try { localStorage.setItem(STORE, JSON.stringify(saved)); } catch (err) {}   // ...then it is remembered
           };
           el.addEventListener("pointermove", move);
           el.addEventListener("pointerup", up);
@@ -260,8 +317,8 @@
       function spawn(e) {
         var d = document.createElement("div");
         d.className = "machine-dot";
-        d.style.background = COLOR[e.b];
-        d.style.boxShadow = "0 0 8px 1px " + COLOR[e.b];
+        d.style.background = e.color;
+        d.style.boxShadow = "0 0 8px 1px " + e.color;
         layer.appendChild(d);
         dots.push({ el: d, e: e, t: 0, dur: 1.7 + Math.random() * 0.5 });
       }
@@ -295,6 +352,12 @@
         var el = document.getElementById(id);
         if (el && v != null) el.textContent = v;
       }
+      // The sub lines are markup: their words are coloured spans. A textContent write would
+      // show the tags as text, so these three are patched as HTML.
+      function rich(id, v) {
+        var el = document.getElementById(id);
+        if (el && v != null) el.innerHTML = v;
+      }
       function beat(id, r) {
         var el = document.getElementById(id);
         if (!el) return;
@@ -312,11 +375,11 @@
           .then(function (d) {
             rates = d.rates || rates;
             txt("machine-cpu-num", d.cpu && d.cpu.num);
-            txt("machine-cpu-sub", d.cpu && d.cpu.sub);
+            rich("machine-cpu-sub", d.cpu && d.cpu.sub);
             txt("machine-ram-num", d.ram && d.ram.num);
-            txt("machine-ram-sub", d.ram && d.ram.sub);
+            rich("machine-ram-sub", d.ram && d.ram.sub);
             txt("machine-disk-num", d.disk && d.disk.num);
-            txt("machine-disk-sub", d.disk && d.disk.sub);
+            rich("machine-disk-sub", d.disk && d.disk.sub);
             (d.gpus || []).forEach(function (g) {
               txt("machine-gpu-" + g.idx + "-num", g.num);
               txt("machine-gpu-" + g.idx + "-therm", g.therm_txt);
@@ -332,6 +395,7 @@
             beat("machine-node-ram", rates.ram);
             beat("machine-node-disk", rates.disk);
             beat("machine-node-gpu", d.gpu_rate || 0);
+            fitStage(false);         // a card that grew (chips wrapped) grows the box; never shrinks it
           })
           .catch(function () { /* a failed poll leaves the last numbers on screen */ });
       }

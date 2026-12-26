@@ -20,9 +20,10 @@ from test_routes_smoke import web  # noqa: F401 - the shared empty-box fixture
 
 @pytest.fixture(autouse=True)
 def _fresh_disk_io_cache():
-    """The sampler's counters are module state, like the router and backend-host caches:
+    """The samplers' counters are module state, like the router and backend-host caches:
     each test seeds and deltas its own."""
     hw._DISK_IO_CACHE.clear()
+    hw._MEM_IO_CACHE.clear()
 
 
 # A real /proc/diskstats table: two whole disks, two partitions (excluded - a partition's
@@ -167,6 +168,41 @@ class TestDiskIoRates:
         assert out == {"read_mbps": 1000.0, "write_mbps": 0.0, "iops": 0.0, "device": "nvme0n1"}
 
 
+class TestMemIoRates:
+    """RAM's IO stat: the page cache's read/write traffic, the flow the disk-RAM wires carry."""
+
+    def test_first_call_seeds_the_counters_and_returns_zeros(self, monkeypatch):
+        files = {"/proc/vmstat": "pgpgin 1000\npgpgout 20\nnr_free_pages 99\n"}
+        monkeypatch.setattr(hw, "Path", _fake_path(files))
+        monkeypatch.setattr(hw.time, "time", lambda: 1000.0)
+        assert hw.host_mem_io_rates() == {"read_mbps": 0.0, "write_mbps": 0.0}
+
+    def test_the_rates_are_the_delta_over_the_previous_call(self, monkeypatch):
+        files = {"/proc/vmstat": "pgpgin 1000\npgpgout 20\n"}
+        monkeypatch.setattr(hw, "Path", _fake_path(files))
+        t = [1000.0]
+        monkeypatch.setattr(hw.time, "time", lambda: t[0])
+        hw.host_mem_io_rates()                                # seed
+        files["/proc/vmstat"] = "pgpgin 2000\npgpgout 30\n"   # +1000 kB in, +10 kB out
+        t[0] = 1001.0
+        # kB to MB the same way the disk sampler goes sectors to MB: 1000 kB is ~1 MB.
+        assert hw.host_mem_io_rates() == {"read_mbps": 1.0, "write_mbps": 0.0}
+
+    def test_counters_that_go_backwards_read_as_idle(self, monkeypatch):
+        files = {"/proc/vmstat": "pgpgin 5\npgpgout 5\n"}
+        monkeypatch.setattr(hw, "Path", _fake_path(files))
+        t = [1000.0]
+        monkeypatch.setattr(hw.time, "time", lambda: t[0])
+        hw.host_mem_io_rates()
+        files["/proc/vmstat"] = "pgpgin 1\npgpgout 1\n"
+        t[0] = 1001.0
+        assert hw.host_mem_io_rates() == {"read_mbps": 0.0, "write_mbps": 0.0}
+
+    def test_no_vmstat_is_zeros_not_an_exception(self, monkeypatch):
+        monkeypatch.setattr(hw, "Path", _fake_path({"/proc/vmstat": ""}))
+        assert hw.host_mem_io_rates() == {"read_mbps": 0.0, "write_mbps": 0.0}
+
+
 class TestMachinePayload:
     def test_each_units_pulse_rate_is_its_own_utilisation(self, monkeypatch):
         _wire(monkeypatch)
@@ -180,16 +216,29 @@ class TestMachinePayload:
     def test_the_numbers_each_unit_says(self, monkeypatch):
         _wire(monkeypatch)
         p = overview._machine_payload(LLM)
-        assert p["cpu"]["num"] == "9%" and p["cpu"]["sub"] == "load 1.50 · 16 cores"
-        assert p["ram"]["num"] == "24.0/64 GB" and p["ram"]["sub"] == "38% in use"
+        # The words are coloured with the pulse they describe: load amber (the bus wire's
+        # colour), read green and write purple - on disk AND on RAM, because RAM's read and
+        # write ARE the disk wires' traffic, counted where it lands.
+        assert p["cpu"]["num"] == "9%"
+        assert p["cpu"]["sub"] == ('<span class="text-amber-600 dark:text-amber-400">load</span> '
+                                   '1.50 · 16 cores')
+        assert p["ram"]["num"] == "24.0/64 GB"
+        assert p["ram"]["sub"] == (
+            '<span class="text-emerald-600 dark:text-emerald-400">read 3.0 MB/s</span>'
+            ' · <span class="text-violet-600 dark:text-violet-400">write 0.4 MB/s</span>')
         assert p["disk"]["num"] == "12.0 MB/s"
-        assert p["disk"]["sub"] == "read · 3.0 MB/s write · 40 iops · nvme0n1"
+        assert p["disk"]["sub"] == (
+            '<span class="text-emerald-600 dark:text-emerald-400">read</span> · '
+            '<span class="text-emerald-600 dark:text-emerald-400">12.0 MB/s</span> · '
+            '<span class="text-violet-600 dark:text-violet-400">write</span> · '
+            '<span class="text-violet-600 dark:text-violet-400">3.0 MB/s</span> · '
+            '40 iops · nvme0n1')
 
     def test_the_arena_is_named_when_strata_pins_it(self, monkeypatch):
         _wire(monkeypatch)
         monkeypatch.setattr(hw, "strata_arena_gb", lambda: 12.0)
         p = overview._machine_payload(LLM)
-        assert p["ram"]["sub"] == "38% in use · 12 GB pinned by strata"
+        assert p["ram"]["sub"].endswith(" · 12 GB pinned by strata")
 
     def test_no_meminfo_says_so_and_pulses_nothing(self, monkeypatch):
         _wire(monkeypatch)
