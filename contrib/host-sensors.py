@@ -106,8 +106,11 @@ def read_nvidia():
     Card `index` is nvidia-smi's, which is PCI bus order by default; `bus` is carried so the
     reader can match a container's own (renumbered from 0) view of a card to this one.
     """
+    # utilization.memory is the card's OWN memory controller (GPU to its VRAM chips), not the
+    # PCIe link to host RAM - nothing on this stack counts that - so it is published under a name
+    # that keeps the two apart. It reads "[N/A]" on some drivers, which _num turns into 0.
     rows = _smi(["--query-gpu=index,pci.bus_id,name,memory.used,memory.total,utilization.gpu,"
-                 "power.draw,power.limit,temperature.gpu,fan.speed",
+                 "power.draw,power.limit,temperature.gpu,fan.speed,utilization.memory",
                  "--format=csv,noheader,nounits"])
     if not rows:
         return None
@@ -119,7 +122,10 @@ def read_nvidia():
         gpus.append({"index": int(_num(p[0])), "bus": p[1], "name": p[2],
                      "mem_used_mib": _num(p[3]), "mem_total_mib": _num(p[4]),
                      "util_pct": _num(p[5]), "power_w": _num(p[6]), "power_cap_w": _num(p[7]),
-                     "temp_c": _num(p[8]), "fan_pct": _num(p[9])})
+                     "temp_c": _num(p[8]), "fan_pct": _num(p[9]),
+                     # Absent on an older publisher: the reader treats a missing key as nothing
+                     # to show rather than as an idle memory controller.
+                     "mem_busy_pct": _num(p[10]) if len(p) > 10 else None})
     by_bus = {g["bus"]: g["index"] for g in gpus}
     procs = {}
     for ln in _smi(["--query-compute-apps=pid,used_memory,gpu_bus_id",

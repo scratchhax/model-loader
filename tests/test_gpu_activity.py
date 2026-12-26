@@ -20,7 +20,7 @@ GLADOS = {
     "gpus": [
         {"index": 0, "bus": "00000000:01:00.0", "name": "NVIDIA GeForce RTX 5070",
          "mem_used_mib": 11716, "mem_total_mib": 12227, "util_pct": 37, "power_w": 120,
-         "power_cap_w": 175, "temp_c": 57, "fan_pct": 30},
+         "power_cap_w": 175, "temp_c": 57, "fan_pct": 30, "mem_busy_pct": 34},
         {"index": 1, "bus": "00000000:08:00.0", "name": "NVIDIA GeForce RTX 5070",
          "mem_used_mib": 7828, "mem_total_mib": 12227, "util_pct": 0, "power_w": 1,
          "power_cap_w": 175, "temp_c": 52, "fan_pct": 0},
@@ -203,9 +203,11 @@ class TestCurve:
 
 
 def _wire(monkeypatch, comfy=None):
+    # mem_busy_pct is the card's own VRAM-controller busy %: 34 here so the diagram's wording
+    # ("vram busy 34%") can be pinned against a card that reports it.
     backend_card = hw.GpuCard(index=0, name="NVIDIA GeForce RTX 5070", util_pct=37,
                               vram_used_gb=11.44, vram_total_gb=11.94, temp_c=57,
-                              power_w=120, bus="00000000:01:00.0")
+                              power_w=120, bus="00000000:01:00.0", mem_busy_pct=34)
     st = SimpleNamespace(ok=True, gpu=SimpleNamespace(cards=[backend_card]))
     monkeypatch.setattr(overview.services, "_effective_container_names", lambda: ["llama-gpu0"])
     monkeypatch.setattr(overview.hw, "stats_for", lambda n: st)
@@ -235,6 +237,12 @@ def _wire(monkeypatch, comfy=None):
         "units": [{"name": "nvme0n1", "read_mbps": 12.0, "write_mbps": 3.0, "iops": 40.0}]})
     monkeypatch.setattr(overview.hw, "host_mem_io_rates", lambda: {
         "read_mbps": 3.0, "write_mbps": 0.4})
+    # One gigabit NIC at rest-ish numbers: without this the payload tests would read THIS box's
+    # real interface counters and every rate pin below would be a race with the network.
+    monkeypatch.setattr(overview.hw, "net_io_rates", lambda: {
+        "rx_mbps": 8.4, "tx_mbps": 1.25, "devices": ["enp9s0"],
+        "units": [{"name": "enp9s0", "rx_mbps": 8.4, "tx_mbps": 1.25, "drops_s": 0.0,
+                   "speed_mbps": 1000.0, "state": "up"}]})
     monkeypatch.setattr(overview.hw, "host_core_rates", lambda: [4.0, 91.0, 0.0, 55.0])
 
 

@@ -36,6 +36,11 @@ class GpuCard:
     power_cap_w: float = 0.0
     fan_pct: float = 0.0     # 0 when the card does not report a fan, or reports it as stopped
     fan_rpm: float = 0.0
+    # How busy the card's OWN memory controller is (amdgpu's mem_busy_percent, NVIDIA's
+    # utilization.memory). Deliberately labelled VRAM busy rather than "memory": it counts the
+    # link between the GPU and its VRAM chips, NOT the PCIe path to host RAM - there is no
+    # PCIe byte counter anywhere on this stack, so nothing here claims to know that.
+    mem_busy_pct: float = 0.0
     # PCI bus id, on NVIDIA. A container given one card numbers it 0 whichever card it is, so
     # the bus is the only thing that says which of the HOST's cards this reading describes.
     bus: str = ""
@@ -171,7 +176,7 @@ def _read_nvidia(container) -> GpuStats | None:
     """
     cmd = (
         "nvidia-smi --query-gpu=utilization.gpu,memory.used,memory.total,"
-        "temperature.gpu,power.draw,name,fan.speed,power.limit,pci.bus_id "
+        "temperature.gpu,power.draw,name,fan.speed,power.limit,pci.bus_id,utilization.memory "
         "--format=csv,noheader,nounits"
     )
     try:
@@ -207,6 +212,12 @@ def _read_nvidia(container) -> GpuStats | None:
                 power_cap = float(parts[7]) if len(parts) > 7 else 0.0
             except ValueError:
                 power_cap = 0.0
+            # utilization.memory is the card's own memory-controller busy %, and reads "[N/A]"
+            # on some drivers - parsed leniently, like the fan and the cap above it.
+            try:
+                mem_busy = float(parts[9]) if len(parts) > 9 else 0.0
+            except ValueError:
+                mem_busy = 0.0
             cards.append(GpuCard(
                 index=len(cards), name=names[-1],
                 util_pct=utils[-1],
@@ -214,6 +225,7 @@ def _read_nvidia(container) -> GpuStats | None:
                 vram_total_gb=round(mems_total[-1] / 1024.0, 2),
                 temp_c=temps[-1], power_w=powers[-1], power_cap_w=power_cap,
                 fan_pct=fan_pct, bus=parts[8] if len(parts) > 8 else "",
+                mem_busy_pct=mem_busy,
             ))
         if not utils:
             return None
@@ -417,6 +429,7 @@ def _read_amd_sysfs(root: str = _SYSFS_DRM) -> GpuStats | None:
             # pwm1 is 0-255; rocm-smi's "Fan speed (%)" is the same figure as a percentage
             fan_pct=round(_sysfs_num(os.path.join(hw, "pwm1")) * 100.0 / 255.0, 1) if hw else 0.0,
             fan_rpm=_sysfs_num(os.path.join(hw, "fan1_input")) if hw else 0.0,
+            mem_busy_pct=_sysfs_num(os.path.join(dev, "mem_busy_percent")),
         ))
     names = [c.name for c in cards]
     display = (f"{len(names)} × {names[0]}" if len(set(names)) == 1 and len(names) > 1
@@ -979,7 +992,10 @@ def _nv_cards(nv: dict) -> list[GpuCard]:
                 vram_total_gb=round(float(g.get("mem_total_mib") or 0) / 1024.0, 2),
                 temp_c=float(g.get("temp_c") or 0), power_w=float(g.get("power_w") or 0),
                 power_cap_w=float(g.get("power_cap_w") or 0),
-                fan_pct=float(g.get("fan_pct") or 0), bus=str(g.get("bus") or "")))
+                fan_pct=float(g.get("fan_pct") or 0), bus=str(g.get("bus") or ""),
+                # The card's own VRAM-controller busy %, from an optional key: a publisher that
+                # predates it shows nothing rather than a steady zero.
+                mem_busy_pct=float(g.get("mem_busy_pct") or 0)))
         except (KeyError, TypeError, ValueError):
             continue
     out.sort(key=lambda c: c.index)
@@ -1314,6 +1330,109 @@ def disk_io_rates(mounts: list[tuple[str, str]] | None = None) -> dict:
     out["read_mbps"] = round(d[0] * 512 / 1e6 / dt, 1)
     out["write_mbps"] = round(d[1] * 512 / 1e6 / dt, 1)
     out["iops"] = round((d[2] + d[3]) / dt, 1)
+    return out
+
+
+# ---------- Network I/O ----------
+# /proc/net/dev is NAMESPACED: inside model-loader's bridge network it lists lo and the
+# container's own eth0 veth and nothing else, so the box's NIC is simply not in there. The host's
+# sysfs is bind-mounted at /host/sys for exactly this reason (verified on this machine: through
+# the mount, enp9s0's counters read byte-identical to the host's), and HOST_SYS_PATH says where
+# that mount lives - a dev instance running on the host has no mount, and plain /sys is the right
+# answer there. Nothing else in this file needs the distinction: diskstats and the GPU classes
+# are not netns-filtered, which is why they have always worked from inside the container.
+_NET_IO_CACHE: dict = {}
+
+
+def _net_sysfs_root() -> Path:
+    """Where interface sysfs lives: the host's mount when it is there, else this namespace's."""
+    for root in (os.environ.get("HOST_SYS_PATH", "/host/sys"), "/sys"):
+        p = Path(root) / "class" / "net"
+        if p.is_dir():
+            return p
+    return Path("/sys/class/net")
+
+
+def _physical_nics(root: Path) -> list[str]:
+    """Interfaces backed by real hardware, by name.
+
+    The test is the ``device`` link every PCI-backed NIC carries and no software interface has:
+    docker0, the box's br-* bridges, every veth* peer of a container's eth0 and lo all lack it.
+    Speed cannot do this job - the bridges cheerfully report 10 Gb/s - and summing interfaces
+    would count one packet three times on its way out through the NIC (container, bridge, uplink).
+    With no host mount we fall back to this namespace's /sys and may name the container's own
+    veth: an interface labelled with its real name beats a network node that says nothing."""
+    try:
+        return sorted(p.name for p in root.iterdir()
+                      if (p / "device").exists() and p.name != "lo")
+    except OSError:
+        return []
+
+
+def _nic_counters(d: Path) -> tuple[int, int, int]:
+    """(rx_bytes, tx_bytes, drops) for one interface; zeros if it vanished mid-poll."""
+    def read(rel: str) -> int:
+        try:
+            return int((d / rel).read_text(encoding="ascii").strip())
+        except (OSError, ValueError):
+            return 0
+    return (read("statistics/rx_bytes"), read("statistics/tx_bytes"),
+            read("statistics/rx_dropped") + read("statistics/tx_dropped"))
+
+
+def net_io_rates() -> dict:
+    """rx/tx MB/s for the box's physical NICs since the previous call, one entry per interface.
+
+    Zeros on the first: a delta sampler with no thread of its own, seeded by whoever asks first -
+    the same shape as disk_io_rates. Each entry also carries the link's speed and operstate, which
+    are facts about the cable rather than traffic: 1 Gb/s beside "0.4 MB/s" says whether the wire
+    is idle or merely slow, and drops are counted where they happen (the NIC), not in the stack."""
+    out = {"rx_mbps": 0.0, "tx_mbps": 0.0, "devices": [], "units": []}
+    root = _net_sysfs_root()
+    names = [n for n in _physical_nics(root) if (root / n / "statistics").is_dir()]
+    if not names:
+        return out
+    out["devices"] = names
+
+    def link(n: str) -> tuple[float, str]:
+        try:
+            # -1 or "invalid" while there is no carrier: the cable is simply unplugged.
+            speed = max(0.0, float((root / n / "speed").read_text(encoding="ascii").strip()))
+        except (OSError, ValueError):
+            speed = 0.0
+        try:
+            state = (root / n / "operstate").read_text(encoding="ascii").strip()
+        except OSError:
+            state = "unknown"
+        return speed, state
+
+    snap = {n: _nic_counters(root / n) for n in names}
+    now = time.time()
+    prev = _NET_IO_CACHE.get("v")
+    _NET_IO_CACHE["v"] = (now, snap)
+    dt = (now - prev[0]) if prev else 0.0
+    if dt <= 0.05:
+        out["units"] = [{"name": n, "rx_mbps": 0.0, "tx_mbps": 0.0, "drops_s": 0.0,
+                         "speed_mbps": link(n)[0], "state": link(n)[1]} for n in names]
+        return out
+    p = prev[1]
+    units = []
+    for n in names:
+        speed, state = link(n)
+        if n not in p:
+            # Appeared since the last call (a NIC that just got its cable): list it at rest
+            # rather than invent a rate out of a counter nobody has a previous value for.
+            units.append({"name": n, "rx_mbps": 0.0, "tx_mbps": 0.0, "drops_s": 0.0,
+                          "speed_mbps": speed, "state": state})
+            continue
+        units.append({"name": n,
+                      "rx_mbps": round(max(0, snap[n][0] - p[n][0]) / 1e6 / dt, 2),
+                      "tx_mbps": round(max(0, snap[n][1] - p[n][1]) / 1e6 / dt, 2),
+                      "drops_s": round(max(0, snap[n][2] - p[n][2]) / dt, 1),
+                      "speed_mbps": speed, "state": state})
+    out["units"] = units
+    out["rx_mbps"] = round(sum(u["rx_mbps"] for u in units), 2)
+    out["tx_mbps"] = round(sum(u["tx_mbps"] for u in units), 2)
     return out
 
 
