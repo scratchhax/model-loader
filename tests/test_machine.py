@@ -24,6 +24,7 @@ def _fresh_disk_io_cache():
     each test seeds and deltas its own."""
     hw._DISK_IO_CACHE.clear()
     hw._MEM_IO_CACHE.clear()
+    hw._CORE_CACHE.clear()
 
 
 # A real /proc/diskstats table: two whole disks, two partitions (excluded - a partition's
@@ -203,6 +204,45 @@ class TestMemIoRates:
         assert hw.host_mem_io_rates() == {"read_mbps": 0.0, "write_mbps": 0.0}
 
 
+STAT = """\
+cpu  999 0 99 900 9000 0 0 0 0 0
+cpu0 100 0 0 100 20 0 0 0 0 0
+cpu1 0 0 0 0 100 0 0 0 0 0
+intr 1 2 3
+"""
+
+STAT2 = """\
+cpu  999 0 99 900 9000 0 0 0 0 0
+cpu0 300 0 0 200 120 0 0 0 0 0
+cpu1 100 0 0 0 100 0 0 0 0 0
+intr 1 2 3
+"""
+
+
+class TestCoreRates:
+    """The CPU node's core grid: one delta-sampled busy percent per /proc/stat core line."""
+
+    def test_first_call_seeds_the_counters_and_returns_zeros(self, monkeypatch):
+        monkeypatch.setattr(hw, "Path", _fake_path({"/proc/stat": STAT}))
+        assert hw.host_core_rates() == [0.0, 0.0]
+
+    def test_the_rates_are_the_delta_over_the_previous_call(self, monkeypatch):
+        files = {"/proc/stat": STAT}
+        monkeypatch.setattr(hw, "Path", _fake_path(files))
+        hw.host_core_rates()
+        # cpu0: +400 jiffies total, +200 idle -> half busy. cpu1: +100 total, no idle -> busy.
+        files["/proc/stat"] = STAT2
+        assert hw.host_core_rates() == [50.0, 100.0]
+
+    def test_the_aggregate_cpu_line_is_not_a_core(self, monkeypatch):
+        monkeypatch.setattr(hw, "Path", _fake_path({"/proc/stat": STAT}))
+        assert len(hw.host_core_rates()) == 2
+
+    def test_no_stat_lines_is_an_empty_grid_not_an_exception(self, monkeypatch):
+        monkeypatch.setattr(hw, "Path", _fake_path({"/proc/stat": ""}))
+        assert hw.host_core_rates() == []
+
+
 class TestMachinePayload:
     def test_each_units_pulse_rate_is_its_own_utilisation(self, monkeypatch):
         _wire(monkeypatch)
@@ -222,6 +262,9 @@ class TestMachinePayload:
         assert p["cpu"]["num"] == "9%"
         assert p["cpu"]["sub"] == ('<span class="text-amber-600 dark:text-amber-400">load</span> '
                                    '1.50 · 16 cores')
+        # The core grid rides the same payload: one busy percent per core, ready to light a
+        # cell each - the template renders them on the heat ramp, the poll recolours them.
+        assert p["cpu"]["cores"] == [4.0, 91.0, 0.0, 55.0]
         assert p["ram"]["num"] == "24.0/64 GB"
         assert p["ram"]["sub"] == (
             '<span class="text-emerald-600 dark:text-emerald-400">read 3.0 MB/s</span>'

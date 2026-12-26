@@ -109,23 +109,37 @@ class TestMachine:
         assert "(orientation: portrait)" in html
         assert "wide:" in html and "stack:" in html
 
-    def test_the_stage_resizes_when_the_user_asks_it_to(self, monkeypatch):
+    def test_the_box_is_a_fixed_size(self, monkeypatch):
         html = _machine_html(monkeypatch)
-        # The hug runs on the user's word only: dropping a unit, pressing the header's
-        # autofit button, turning the screen. Never on a poll of its own - asked on load it
-        # races the stylesheet that gives the stage its height and rescales the diagram
-        # onto geometry that was never there, which is what scaled the box off the screen.
-        assert 'id="machine-autofit"' in html
-        assert "fitStage(false)" not in html
-        assert html.count("fitStage(true)") == 3      # the drag's drop, the button, reorient
-        assert "stage.style.height" in html and "getBoundingClientRect" in html
+        # The stage's height is CSS's alone - 18rem on a widescreen, 27rem in the portrait
+        # column - and no script writes it: a fit that ran on load raced the stylesheet and
+        # rescaled the diagram off the screen, and one that followed the cards made the box
+        # breathe. Dragging clamps each card by its own extents instead, so the fixed box
+        # always holds the whole arrangement.
+        assert 'id="machine-stage" class="relative mt-2 h-[18rem]"' in html
+        assert "#machine-stage { height: 27rem; }" in html
+        assert "fitStage" not in html and "machine-autofit" not in html
+        assert "style.height" not in html
+        assert "el.offsetWidth / 2" in html and "el.offsetHeight / 2" in html
+
+    def test_the_cpu_node_lights_one_cell_per_core(self, monkeypatch):
+        html = _machine_html(monkeypatch)
+        # One cell per core on the HEAT ramp - the same stops web.py's heat() paints the
+        # first paint with - and the poll recolours them in place by id. The row count
+        # follows the core count and never changes between polls: the grid does not breathe.
+        assert 'id="machine-cpu-cores"' in html and "grid-cols-10" in html
+        for i in (0, 1, 2, 3):
+            assert f'id="machine-core-{i}"' in html
+        assert f'background: {heat(0.91)}' in html        # the wired 91% core, lit hot
+        assert "heatColor(cores[ci] / 100)" in html
+        assert "var HEAT = " in html                      # the browser's copy of the stops
 
     def test_the_unit_cards_do_not_breathe_with_their_text(self, monkeypatch):
         html = _machine_html(monkeypatch)
         # The readings wrap: a models disk's nine-device total runs two lines where an idle
         # box's is one, and the strata arena note comes and goes with the container. Every
         # unit's sub line reserves the same two lines, so a card's size never depends on
-        # what its text happens to say - and the stage, which hugs the cards, is stable too.
+        # what its text happens to say - and with the stage fixed too, nothing breathes.
         assert html.count("line-clamp-2 h-[2.75em]") == 3
         # The thermals never wrap either: they are one line beside a truncating name.
         assert 'id="machine-gpu-0-therm"' in html and "whitespace-nowrap" in html

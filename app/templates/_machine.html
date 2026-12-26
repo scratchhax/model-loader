@@ -20,11 +20,13 @@
   from the live node centres each frame, so a wire always meets the card it serves), and
   the arrangement survives a reload in localStorage. The defaults read the orientation:
   a left-to-right fan on a widescreen, a column on a portrait monitor - the dashboard
-  lives on both, and four cards side by side collide on the tall one. The stage's height
-  hugs the units whenever you ASK for it - on a drag's drop, on the header's autofit
-  button, on an orientation change - and never on a poll: asked on load it races the
-  stylesheet that gives the stage its height, and rescales the diagram onto geometry that
-  was never there.
+  lives on both, and four cards side by side collide on the tall one.
+
+  The stage is a FIXED SIZE - 18rem on a widescreen, 27rem in the portrait column - and
+  nothing resizes it: a fit that runs on load races the stylesheet and rescales the diagram
+  onto geometry that was never there, and a fit that follows the cards makes the whole box
+  breathe. Dragging clamps each card wholly INSIDE the stage instead, so the fixed box
+  always holds the whole arrangement.
 
   The cards are near-opaque on purpose. The wires run centre-to-centre, so with the old
   translucent glass every wire showed through the box it connected to; opaque cards hide
@@ -33,8 +35,8 @@
   Nothing here changes size with its own text: every unit's sub line reserves the same two
   lines (line-clamp-2 at a fixed height), because the readings wrap - a models disk's nine
   device total runs two lines where an idle box's is one, and the strata arena note comes
-  and goes with the container. A card that grows with its text drags the stage with it,
-  since the stage hugs the cards, and the whole box breathes on every poll.
+  and goes with the container. The stage is a fixed size and dragged cards are clamped
+  inside it, so nothing in the box breathes on a poll.
 
   Mechanics: rendered once on page load (the dashboard fetches it with hx-trigger="load"),
   then a small script polls /machine/data every second and patches the numbers, bar widths
@@ -46,30 +48,24 @@
      class="rounded-2xl border border-slate-200 dark:border-slate-800 ml-glass px-5 py-4 text-slate-800 dark:text-slate-200">
   <div class="flex items-baseline justify-between gap-3">
     <h2 class="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500 dark:text-slate-400">The machine</h2>
-    <div class="flex items-center gap-2">
-      <span class="hidden text-[10px] text-slate-400 dark:text-slate-500 md:inline"
-            title="Pulses travel each connection and the rate flowing into a unit is that unit's own utilisation: CPU load, RAM in use, GPU compute, disk I/O. Drag a unit to rearrange the diagram; it stays where you put it.">
-        pulses into a unit at its own utilisation · drag a unit to rearrange</span>
-      <button id="machine-autofit"
-              class="shrink-0 rounded-md border border-slate-200 dark:border-slate-700 px-2 py-0.5 text-[10px] font-medium text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
-              title="Resize the stage to hug the units where they sit - after a rearrange, or when a saved arrangement no longer fits.">
-        autofit</button>
-    </div>
+    <span class="hidden text-[10px] text-slate-400 dark:text-slate-500 md:inline"
+          title="Pulses travel each connection and the rate flowing into a unit is that unit's own utilisation: CPU load, RAM in use, GPU compute, disk I/O. Drag a unit to rearrange the diagram; it stays where you put it.">
+      pulses into a unit at its own utilisation · drag a unit to rearrange</span>
   </div>
 
-  <div id="machine-stage" class="relative mt-2 h-[24rem]">
+  <div id="machine-stage" class="relative mt-2 h-[18rem]">
     <svg class="absolute inset-0 h-full w-full" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
       {# The d attributes are the widescreen defaults so a first paint without JS still shows
          the wiring; the script recomputes every path from the node centres on its first frame. #}
-      <path id="e-disk-ram" class="machine-edge" d="M 11,47 L 42,47"/>
-      <path id="e-ram-disk" class="machine-edge" d="M 42,53 L 11,53"/>
-      <path id="e-ram-cpu"  class="machine-edge" d="M 42,50 L 74,24"/>
-      <path id="e-ram-gpu"  class="machine-edge" d="M 42,50 L 76,68"/>
+      <path id="e-disk-ram" class="machine-edge" d="M 10,49.5 L 34,49.5"/>
+      <path id="e-ram-disk" class="machine-edge" d="M 34,54.5 L 10,54.5"/>
+      <path id="e-ram-cpu"  class="machine-edge" d="M 34,52 L 52,30"/>
+      <path id="e-ram-gpu"  class="machine-edge" d="M 34,52 L 80,58"/>
     </svg>
     <div id="machine-pulses" class="pointer-events-none absolute inset-0"></div>
 
     {# ---- DISK ---- #}
-    <div class="machine-unit" id="machine-unit-disk" style="left: 11%; top: 50%;">
+    <div class="machine-unit" id="machine-unit-disk" style="left: 10%; top: 52%;">
       <div id="machine-node-disk" class="machine-card machine-beat w-44 px-3 py-2 sm:w-48"
            style="--ml-node-glow: rgba(16,185,129,.45);">
         <div class="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500 dark:text-slate-400">
@@ -81,7 +77,7 @@
     </div>
 
     {# ---- RAM ---- #}
-    <div class="machine-unit" id="machine-unit-ram" style="left: 42%; top: 50%;">
+    <div class="machine-unit" id="machine-unit-ram" style="left: 34%; top: 52%;">
       <div id="machine-node-ram" class="machine-card machine-beat w-48 px-3 py-2 sm:w-52"
            style="--ml-node-glow: rgba(167,139,250,.45);">
         <div class="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500 dark:text-slate-400">
@@ -93,7 +89,7 @@
     </div>
 
     {# ---- CPU ---- #}
-    <div class="machine-unit" id="machine-unit-cpu" style="left: 74%; top: 24%;">
+    <div class="machine-unit" id="machine-unit-cpu" style="left: 52%; top: 30%;">
       <div id="machine-node-cpu" class="machine-card machine-beat w-48 px-3 py-2 sm:w-52"
            style="--ml-node-glow: rgba(245,158,11,.45);">
         <div class="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500 dark:text-slate-400">
@@ -101,11 +97,23 @@
         </div>
         <div id="machine-cpu-num" class="mt-0.5 font-mono text-lg font-semibold tabular-nums text-slate-900 dark:text-slate-100">{{ cpu.num }}</div>
         <div id="machine-cpu-sub" class="line-clamp-2 h-[2.75em] text-[10px] leading-snug tabular-nums text-slate-500 dark:text-slate-400">{{ cpu.sub | safe }}</div>
+        {# One cell per core, lit on the HEAT ramp - the same stops web.py's heat() and the
+           charts use - so a hot core reads hot here as everywhere else, and the grid says
+           WHICH cores are busy, not just how many. The row count follows the core count and
+           never changes between polls: the grid does not breathe. #}
+        <div id="machine-cpu-cores"
+             class="mt-1.5 grid grid-cols-10 gap-[3px]"
+             title="One cell per core, lit by that core's utilisation since the last sample">
+          {% for c in cpu.cores %}
+          <div id="machine-core-{{ loop.index0 }}" class="h-2 rounded-[2px]"
+               style="background: {{ heat(c / 100) }};"></div>
+          {% endfor %}
+        </div>
       </div>
     </div>
 
     {# ---- GPU: both cards in the one node ---- #}
-    <div class="machine-unit" id="machine-unit-gpu" style="left: 76%; top: 68%;">
+    <div class="machine-unit" id="machine-unit-gpu" style="left: 80%; top: 58%;">
       <div id="machine-node-gpu" class="machine-card machine-beat w-[20rem] max-w-[52vw] px-3 py-2"
            style="--ml-node-glow: rgba(56,189,248,.45);">
         <div class="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500 dark:text-slate-400">
@@ -169,7 +177,7 @@
     /* The portrait column needs a taller stage than the wide fan; the script picks the
        layout off the same query, so CSS and JS never disagree about which screen this is. */
     @media (orientation: portrait) {
-      #machine-stage { height: 36rem; }
+      #machine-stage { height: 27rem; }
     }
     @media (prefers-reduced-motion: reduce) {
       .machine-beat { animation: none; }
@@ -184,6 +192,25 @@
       var UNITS = ["disk", "ram", "cpu", "gpu"];
       var els = {};
       UNITS.forEach(function (k) { els[k] = document.getElementById("machine-unit-" + k); });
+
+      // The HEAT ramp (slate idle -> indigo -> violet -> orange at the ceiling): the same
+      // stops web.py's heat() paints the first grid with and _live.html's charts draw from,
+      // so a core's cell here is lit exactly like the ring and line beside it elsewhere.
+      var HEAT = {{ heat_stops | tojson }};
+      function heatColor(f) {
+        f = Math.min(1, Math.max(0, f || 0));
+        for (var i = 1; i < HEAT.length; i++) {
+          var f1 = HEAT[i][0], c1 = HEAT[i][1];
+          if (f <= f1) {
+            var f0 = HEAT[i - 1][0], c0 = HEAT[i - 1][1];
+            var t = (f - f0) / (f1 - f0);
+            return "rgb(" + c0.map(function (v, j) {
+              return Math.round(v + (c1[j] - v) * t);
+            }).join(",") + ")";
+          }
+        }
+        return "rgb(" + HEAT[HEAT.length - 1][1].join(",") + ")";
+      }
 
       // Each path carries pulses INTO its destination unit; the rate is that unit's. The
       // offsets separate the disk<->ram pair into two visible wires running the same way.
@@ -208,61 +235,47 @@
       try { saved = JSON.parse(localStorage.getItem(STORE) || "{}") || {}; } catch (err) { saved = {}; }
       var portrait = window.matchMedia("(orientation: portrait)");
       var LAYOUTS = {
-        // Widescreen: left to right, disk and RAM on the bus, CPU and GPU hanging off it.
-        wide:  { disk: [11, 50], ram: [42, 50], cpu: [74, 24], gpu: [76, 68] },
-        // Portrait at any width: a column. Four cards side by side collide on a tall screen.
-        stack: { disk: [32, 12], ram: [52, 36], cpu: [30, 62], gpu: [68, 77] },
+        // Widescreen: a bus left to right - disk into RAM, then CPU and GPU hanging off it.
+        // The box is 18rem tall, so the two right-hand cards cannot stack: CPU rides the
+        // middle of the bus and GPU takes the far right, the only place its height fits.
+        wide:  { disk: [10, 52], ram: [34, 52], cpu: [52, 30], gpu: [80, 58] },
+        // Portrait at any width: two columns zig-zagged, because four cards side by side
+        // collide on a tall screen. 27rem: left column disk+cpu, right column ram+gpu.
+        stack: { disk: [22, 11], ram: [55, 21], cpu: [28, 55], gpu: [68, 71] },
       };
+      // The box is a FIXED size, so every position is clamped by the card's OWN extents: a
+      // centre never comes closer than half a card to any edge, and the whole card stays
+      // wholly inside the stage. A saved arrangement from an older, resizing box snaps back
+      // into the fixed one on load instead of hanging out of it, and a drag can never push
+      // a card past the edge.
+      function clampPct(el, s, x, y) {
+        var hw = el.offsetWidth / 2, hh = el.offsetHeight / 2;
+        var cx = Math.min(s.width - hw - 4, Math.max(hw + 4, x / 100 * s.width));
+        var cy = Math.min(s.height - hh - 4, Math.max(hh + 4, y / 100 * s.height));
+        return [Math.round(cx / s.width * 1000) / 10,
+                Math.round(cy / s.height * 1000) / 10];
+      }
       function place() {
         var d = portrait.matches ? LAYOUTS.stack : LAYOUTS.wide;
+        var s = stage.getBoundingClientRect();
         UNITS.forEach(function (k) {
           var p = saved[k] || d[k];
-          p = [Math.min(90, Math.max(8, p[0])), Math.min(94, Math.max(3, p[1]))];
+          p = clampPct(els[k], s, Math.min(90, Math.max(8, p[0])),
+                                 Math.min(94, Math.max(3, p[1])));
+          saved[k] = p;
           els[k].style.left = p[0] + "%";
           els[k].style.top = p[1] + "%";
         });
       }
       place();
 
-      // ---- the box hugs the arrangement ----
-      // fitStage recomputes the stage's height from the union of the cards and re-expresses
-      // every top against it, so the panel hugs whatever the units are doing. It runs when
-      // the USER asks for it - dropping a unit, pressing autofit, turning the screen - and
-      // never on a poll of its own: run here, against a stylesheet that has not applied yet,
-      // it measures unstyled cards and rescales the whole diagram onto the wrong geometry.
-      // The defaults are laid out to fit on their own, so a fresh page needs no fit at all.
-      function fitStage(force) {
-        var s = stage.getBoundingClientRect();
-        if (s.height < 40) return;   // not laid out yet: an unstyled stage measures as nothing
-        var top = Infinity, bot = -Infinity;
-        UNITS.forEach(function (k) {
-          var r = els[k].getBoundingClientRect();
-          top = Math.min(top, r.top - s.top);
-          bot = Math.max(bot, r.bottom - s.top);
-        });
-        if (!isFinite(top) || !isFinite(bot)) return;
-        var pad = 10;
-        var need = Math.round(bot - top + pad * 2);
-        var grow = need > s.height + 6;
-        if (!grow && !(force && need < s.height - 24)) return;
-        var h = Math.max(280, Math.min(760, need));
-        stage.style.height = h + "px";
-        UNITS.forEach(function (k) {
-          var r = els[k].getBoundingClientRect();
-          var dy = r.top - s.top - top + pad;
-          var p = [parseFloat(els[k].style.left) || 50,
-                   Math.round(dy / h * 1000) / 10];
-          saved[k] = p;
-          els[k].style.top = p[1] + "%";
-        });
-      }
-      var fitBtn = document.getElementById("machine-autofit");
-      if (fitBtn) fitBtn.addEventListener("click", function () { fitStage(true); });
-
+      // ---- orientation ----
+      // The stage's height is CSS's alone: 18rem on a widescreen, 27rem in the portrait
+      // column. No script writes it. A fit that ran here raced the stylesheet - it measured
+      // unstyled cards and rescaled the whole diagram onto geometry that was never there -
+      // and a fit that followed the cards made the box breathe on every poll.
       function reorient() {
-        stage.style.height = "";        // let the orientation's CSS height apply again
         place();
-        fitStage(true);
       }
       if (portrait.addEventListener) portrait.addEventListener("change", reorient);
       else if (portrait.addListener) portrait.addListener(reorient);   // older Safari
@@ -278,10 +291,8 @@
           var gy = ev.clientY - (s.top + s.height * parseFloat(el.style.top) / 100);
           el.setPointerCapture(ev.pointerId);
           var move = function (e2) {
-            var x = ((e2.clientX - gx - s.left) / s.width) * 100;
-            var y = ((e2.clientY - gy - s.top) / s.height) * 100;
-            var p = [Math.round(Math.min(90, Math.max(10, x)) * 10) / 10,
-                     Math.round(Math.min(92, Math.max(8, y)) * 10) / 10];
+            var p = clampPct(el, s, (e2.clientX - gx - s.left) / s.width * 100,
+                                   (e2.clientY - gy - s.top) / s.height * 100);
             saved[k] = p;
             el.style.left = p[0] + "%";
             el.style.top = p[1] + "%";
@@ -290,8 +301,7 @@
             el.removeEventListener("pointermove", move);
             el.removeEventListener("pointerup", up);
             el.removeEventListener("pointercancel", up);
-            fitStage(true);          // the box hugs where the unit was dropped...
-            try { localStorage.setItem(STORE, JSON.stringify(saved)); } catch (err) {}   // ...then it is remembered
+            try { localStorage.setItem(STORE, JSON.stringify(saved)); } catch (err) {}
           };
           el.addEventListener("pointermove", move);
           el.addEventListener("pointerup", up);
@@ -384,6 +394,11 @@
             rates = d.rates || rates;
             txt("machine-cpu-num", d.cpu && d.cpu.num);
             rich("machine-cpu-sub", d.cpu && d.cpu.sub);
+            var cores = d.cpu && d.cpu.cores;
+            if (cores) for (var ci = 0; ci < cores.length; ci++) {
+              var cell = document.getElementById("machine-core-" + ci);
+              if (cell) cell.style.background = heatColor(cores[ci] / 100);
+            }
             txt("machine-ram-num", d.ram && d.ram.num);
             rich("machine-ram-sub", d.ram && d.ram.sub);
             txt("machine-disk-num", d.disk && d.disk.num);

@@ -1340,6 +1340,45 @@ def host_mem_io_rates() -> dict:
     return out
 
 
+# ---------- per-core CPU ----------
+# /proc/stat carries one line per core, and the grid on the CPU node lights one cell per
+# line - same delta-sampler contract as the disk and page-cache samplers: whoever asks
+# first seeds the counters, whoever asks a second later gets the rate. Busy is total minus
+# idle minus iowait; the aggregate "cpu" line is skipped (it would be one more cell saying
+# what the headline number already says).
+_CORE_CACHE: dict = {}
+
+
+def host_core_rates() -> list[float]:
+    """Each core's busy percent since the previous call, zeros on the first.
+
+    One cell of the CPU node's core grid per entry, in /proc/stat's order.
+    """
+    try:
+        text = Path("/proc/stat").read_text(encoding="utf-8")
+    except OSError:
+        return []
+    cur: dict[str, tuple[int, int]] = {}
+    for line in text.splitlines():
+        f = line.split()
+        if len(f) >= 11 and f[0].startswith("cpu") and f[0][3:].isdigit():
+            cur[f[0]] = (sum(int(x) for x in f[1:]), int(f[4]) + int(f[5]))
+    prev = _CORE_CACHE.get("v")
+    _CORE_CACHE["v"] = cur
+    if prev is None or not cur:
+        return [0.0] * len(cur)
+    out = []
+    for k, (total, idle) in cur.items():
+        p = prev.get(k)
+        if p is None:
+            out.append(0.0)            # a core that appeared mid-session: no delta yet
+            continue
+        dt = total - p[0]
+        busy = dt - (idle - p[1])
+        out.append(round(100.0 * max(0, busy) / dt, 1) if dt > 0 else 0.0)
+    return out
+
+
 def host_disk_gb(path: Path | str) -> tuple[float, float]:
     """(free, total) GiB for the filesystem holding `path`. (0.0, 0.0) if it cannot be read.
 

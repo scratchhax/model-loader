@@ -735,7 +735,8 @@ def _machine_payload(llm: dict[str, dict], strip: dict | None = None) -> dict:
     return {
         "cpu": {"num": f"{cpu_pct:.0f}%",
                 "sub": (f'<span class="{_LO}">load</span> '
-                        f"{load['load1']:.2f} · {load['cores']} cores")},
+                        f"{load['load1']:.2f} · {load['cores']} cores"),
+                "cores": hw.host_core_rates()},
         # RAM's headline number is occupancy - how much of the box is spoken for - and its
         # sub line is the page-cache traffic through it, coloured like the wires that carry
         # it: the same read green and write purple as the disk node, because it IS the disk
