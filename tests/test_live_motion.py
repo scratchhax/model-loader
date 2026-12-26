@@ -106,12 +106,14 @@ class TestMachine:
         # Each pair's label sits at its own point along its wire, not the shared midpoint:
         # four parallel wires between the same two cards would stack four pills on one pixel.
         assert "e.len * (e.lp == null ? 0.5 : e.lp)" in html
-        # The wires and the dots ride ABOVE the cards (z-10 / z-20): a connection that
-        # passes under a third card must not vanish - beneath the cards, the md1-to-RAM
-        # wire on a portrait screen was swallowed by the CPU card and the pair read as two
-        # stubs and a floating word.
-        assert 'pointer-events-none absolute inset-0 z-10 h-full w-full' in html
-        assert 'id="machine-pulses" class="pointer-events-none absolute inset-0 z-20"' in html
+        # The wires and the dots ride BENEATH the cards (no z-index; the cards come later
+        # in the DOM and paint over them): the cards hide each wire's inner half, so a wire
+        # reads as plugging into the card's OUTER edge instead of lying across its face and
+        # dying there, and the pulse dots emerge from the edge with it. The LABELS ride on
+        # top (z-30): a wire's word must never hide under a box it describes.
+        assert 'class="pointer-events-none absolute inset-0 h-full w-full"' in html
+        assert 'id="machine-pulses" class="pointer-events-none absolute inset-0"' in html
+        assert 'pointer-events-none absolute inset-0 z-30' in html
         # The poll patches the coloured sub lines as MARKUP - their words are spans - so a
         # textContent write would leave the tags showing as text on every poll.
         assert 'rich("machine-disk-sub", d.disk && d.disk.sub)' in html

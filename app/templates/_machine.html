@@ -35,11 +35,12 @@
   breathe. Dragging clamps each card wholly INSIDE the stage instead, so the fixed box
   always holds the whole arrangement.
 
-  The cards are near-opaque and the WIRES RIDE ABOVE THEM (z-10, pulses z-20, labels z-30):
-  a connection that passes under a third card must not vanish - with the wires beneath the
-  cards, the md1-to-RAM wire on a portrait screen is swallowed by the CPU card and the pair
-  reads as two stubs and a floating word. Above them, every wire visibly meets both cards it
-  joins, whichever boxes it crosses on the way.
+  The cards are near-opaque and the WIRES AND PULSES RIDE BENEATH THEM (the labels ride on
+  top at z-30): a wire that ran above the cards lay across their faces and died on them,
+  and its visible endpoint was a stroke on a card rather than a connection. Beneath them the
+  cards hide each wire's inner half, so a wire reads as plugging into the card's OUTER edge,
+  and the pulse dots emerge from the edge with it. The labels stay topmost: a wire's word
+  must never hide under a box - or a wire - it describes.
 
   Nothing here changes size with its own text: every unit's sub line reserves the same two
   lines (line-clamp-2 at a fixed height), because the readings wrap - a models disk's nine
@@ -63,7 +64,7 @@
   </div>
 
   <div id="machine-stage" class="relative mt-2 h-[18rem]">
-    <svg class="pointer-events-none absolute inset-0 z-10 h-full w-full" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+    <svg class="pointer-events-none absolute inset-0 h-full w-full" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
       {# The d attributes are the widescreen defaults so a first paint without JS still shows
          the wiring; the script recomputes every path from the node centres on its first frame.
          Each wire is stroked in its own colour - the read wire green, the write wire purple,
@@ -75,7 +76,7 @@
       <path id="e-ram-cpu"  class="machine-edge" style="stroke: rgb(245 158 11 / .5);" d="M 34,52 L 52,30"/>
       <path id="e-ram-gpu"  class="machine-edge" style="stroke: rgb(14 165 233 / .5);" d="M 34,52 L 80,58"/>
     </svg>
-    <div id="machine-pulses" class="pointer-events-none absolute inset-0 z-20"></div>
+    <div id="machine-pulses" class="pointer-events-none absolute inset-0"></div>
     {# Each storage unit's wire pair labels THEMSELVES at its midpoint, in the pair's own
        colours and with the unit's name: the pairing of a wire and a word is painted on the
        wire, not inferred from a card. Topmost layer: the word must never hide under a card
