@@ -96,23 +96,34 @@ class TestMachine:
         assert set(spec) == {"edges"}
         assert [e["id"] for e in spec["edges"][:2]] == ["e-disk-r0", "e-disk-w0"]
         # And the wires say it themselves: each is stroked in its own colour even with no
-        # pulses on it, and each pair labels itself at its midpoint in the same colours and
-        # with its unit's name - the pairing of a wire and a word is painted on the wire,
-        # not inferred from a card.
+        # pulses on it, and each CABLE labels itself between its two wires in those colours
+        # and with its unit's name - the pairing of wires and word is painted on the wires,
+        # not inferred from a card. One label per pair, because two wordy pills cannot fit in
+        # the couple of dozen pixels between one array's lanes.
         assert "stroke: rgb(16 185 129" in html and "stroke: rgb(139 92 246" in html
-        assert 'id="wl-r0"' in html and 'id="wl-w0"' in html
-        assert "nvme0n1 · read" in html and "nvme0n1 · write" in html
+        assert 'id="wl-r0"' in html and 'id="wl-w0"' not in html
+        assert ('>nvme0n1 <span class="text-emerald-600 dark:text-emerald-400">r</span>/'
+                '<span class="text-violet-600 dark:text-violet-400">w</span></div>') in html
         assert "rates[e.rate]" in html and "e.wlEl.style.left" in html
         # The fan's perpendicular offsets are measured in PIXELS: the viewBox is
         # anisotropic - one unit is 1% of width AND 1% of height - so the old viewBox-unit
         # offsets were forty to eighty pixels sideways on a vertically stacked pair, flung
         # past the card edges with nothing attached. drawEdges takes the direction through
         # the stage rect; these two conversions are what that looks like, pinned.
-        assert "(-dy / n) * e.off / s.width * 100" in html
-        assert "(dx / n) * e.off / s.height * 100" in html
-        # Each pair's label sits at its own point along its wire, not the shared midpoint:
-        # four parallel wires between the same two cards would stack four pills on one pixel.
-        assert "e.len * (e.lp == null ? 0.5 : e.lp)" in html
+        assert "nx * mag / s.width * 100" in html
+        assert "ny * mag / s.height * 100" in html
+        # And every lane is clamped to what BOTH cards can receive (the support radius of
+        # each box along the wire's normal), so a crowded fan or a narrow browser window
+        # pulls the outer wires back onto the card faces instead of missing them.
+        assert "Math.min(halfProj(e.a, nx, ny), halfProj(e.b, nx, ny))" in html
+        # Each label sits at its own point (lp) along the VISIBLE run between the facing
+        # edges - the path itself runs centre to centre, and a fraction of that whole line put
+        # the words right on top of a card's numbers - and BETWEEN the two wires of its cable
+        # (loff), since a pill is far wider than the gap between two lanes.
+        assert "lo = halfProj(e.a, ux, uy) + 8" in html
+        assert "hi = n - halfProj(e.b, ux, uy) - 8" in html
+        assert "loff = e.loff === undefined ? mag : e.loff" in html
+        assert "nx * loff / s.width * 100" in html and "ny * loff / s.height * 100" in html
         # The wires and the dots ride BENEATH the cards (no z-index; the cards come later
         # in the DOM and paint over them): the cards hide each wire's inner half, so a wire
         # reads as plugging into the card's OUTER edge instead of lying across its face and

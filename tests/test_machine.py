@@ -285,26 +285,55 @@ class TestMachinePayload:
             ("e-disk-r0", "r:nvme0n1"), ("e-disk-w0", "w:nvme0n1"),
             ("e-ram-cpu", "cpu"), ("e-ram-gpu", "gpu")]
 
-    def test_a_pair_carries_the_same_offset_and_runs_on_opposite_sides(self):
-        # The offset is applied along an edge's TRAVEL direction, so a reversed edge flips
-        # it: the same off on both wires of a pair lands them on OPPOSITE sides of the line
-        # between the cards. Opposite signs - the intuitive choice - stack the pair on one
-        # line, which is how a read ended up riding the write's wire. Each unit's magnitude
-        # grows, so two arrays give four wires that never read as two.
+    def test_each_unit_is_one_cable_on_its_own_side_of_the_bus(self):
+        # Bundled like real cables: an array's read AND write run down the SAME side of the
+        # line between the cards - md0 above, md1 below - with the read inner and its write
+        # further out. The off is applied along an edge's TRAVEL direction, so a reversed
+        # edge flips it: the write (ram->disk) carries the opposite SIGN to the read (disk->
+        # ram) to land on the same physical side. Opposite sides per pair - the old shape -
+        # split every array's two lines across the bus, which is why "which line is md0's"
+        # could not be answered at a glance.
         units = [{"name": "md0", "read_mbps": 0.0, "write_mbps": 0.0, "iops": 0.0},
                  {"name": "md1", "read_mbps": 0.0, "write_mbps": 0.0, "iops": 0.0}]
         edges = overview._machine_edges(units)
         by_rate = {e["rate"]: e for e in edges}
+
+        def side(edge):
+            """Which physical side of the centre line a wire runs on, whatever way its
+            travel is pointed."""
+            return edge["off"] if edge["a"] == "disk" else -edge["off"]
+
         # off is PIXELS applied perpendicular in true pixel space (drawEdges converts
-        # through the stage rect): 14 and 24 sit inside half a card's width at any angle,
-        # where the old viewBox percents were forty-plus pixels on a vertical wire.
-        assert by_rate["r:md0"]["off"] == by_rate["w:md0"]["off"] == -14
-        assert by_rate["r:md1"]["off"] == by_rate["w:md1"]["off"] == -24
+        # through the stage rect and then clamps each lane to what both cards can receive).
+        assert by_rate["r:md0"]["off"] == -16 and by_rate["w:md0"]["off"] == 40
+        assert by_rate["r:md1"]["off"] == 16 and by_rate["w:md1"]["off"] == -40
+        # One cable per unit: both of its wires on one side, the read inner of the write...
+        assert side(by_rate["r:md0"]) < 0 and side(by_rate["w:md0"]) < 0
+        assert side(by_rate["r:md1"]) > 0 and side(by_rate["w:md1"]) > 0
+        assert abs(by_rate["r:md0"]["off"]) < abs(by_rate["w:md0"]["off"])
+        assert abs(by_rate["r:md1"]["off"]) < abs(by_rate["w:md1"]["off"])
+        # ...the two cables mirror each other across the line, and a third array moves to an
+        # OUTER lane rather than landing on top of the first two.
+        assert side(by_rate["r:md0"]) == -side(by_rate["r:md1"])
+        units.append({"name": "md2", "read_mbps": 0.0, "write_mbps": 0.0, "iops": 0.0})
+        third = {e["rate"]: e for e in overview._machine_edges(units)}
+        assert side(third["r:md2"]) < 0
+        assert abs(side(third["r:md2"])) > abs(side(by_rate["r:md0"]))
         assert [e["id"] for e in edges[:4]] == ["e-disk-r0", "e-disk-w0",
                                                 "e-disk-r1", "e-disk-w1"]
-        # And each pair's label sits at its own point along its wire: four parallel wires
-        # between the same two cards would stack four pills on one pixel at a midpoint.
-        assert by_rate["r:md0"]["lp"] == 0.35 and by_rate["r:md1"]["lp"] == 0.65
+        # ONE label per cable, and it sits BETWEEN its two wires (loff lands outside both of
+        # them on the same side): a pill is sixty-odd pixels wide while a cable's lanes are a
+        # couple of dozen pixels apart, so two words inside one cable print over each other -
+        # or over the neighbouring cable's word.
+        assert by_rate["w:md0"]["wl"] == "" and by_rate["r:md0"]["wl"] == "wl-r0"
+        for name in ("md0", "md1"):
+            read = by_rate[f"r:{name}"]
+            assert (read["loff"] > 0) == (read["off"] > 0)      # same side as its own cable...
+            assert abs(read["off"]) < abs(read["loff"]) < abs(by_rate[f"w:{name}"]["off"])
+        # Each cable's word sits at its own point along the bus, so parallel cables between the
+        # same two cards never stack their words on one pixel.
+        assert [(e["lp"], e["wl"]) for e in edges[:4] if e["wl"]] == [(0.3, "wl-r0"),
+                                                                      (0.5, "wl-r1")]
         # The bus and PCIe stay on the line itself.
         assert by_rate["cpu"]["off"] == 0 and by_rate["gpu"]["off"] == 0
 
@@ -391,14 +420,15 @@ class TestMachineEndpoints:
         for node in ("machine-node-cpu", "machine-node-ram",
                      "machine-node-disk", "machine-node-gpu"):
             assert f'id="{node}"' in r.text
-        # One wire pair and one pair of labels PER STORAGE UNIT the box actually has, all
+        # One wire pair and one label PER STORAGE UNIT's CABLE the box actually has, all
         # leaving the single storage box - however many /proc/mounts says on whatever
-        # machine runs the tests.
+        # machine runs the tests. The cable gets one word between its two wires, not a pill
+        # per wire: two pills cannot fit in the lane gap.
         d = web.get("/machine/data").json()
         pairs = [e for e in d["edges"] if e["rate"][:2] in ("r:", "w:")]
         for i in range(len(pairs) // 2):
             assert f'id="e-disk-r{i}"' in r.text and f'id="e-disk-w{i}"' in r.text
-            assert f'id="wl-r{i}"' in r.text and f'id="wl-w{i}"' in r.text
+            assert f'id="wl-r{i}"' in r.text and f'id="wl-w{i}"' not in r.text
         assert "Storage" in r.text
         assert "No GPU readings yet" in r.text      # the empty box's GPU node says so
 

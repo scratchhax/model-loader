@@ -773,22 +773,30 @@ def _machine_edges(units: list[dict]) -> list[dict]:
 
     off is PIXELS, applied perpendicular to the line in true pixel space (drawEdges
     converts through the stage rect - viewBox units are anisotropic, 1% width by 1% height,
-    and an offset taken there was forty pixels on a vertical wire). Both wires of a pair
-    carry the SAME off, and that is the trick: the perpendicular flips with an edge's
-    travel direction, so same off means opposite sides - opposite signs would stack the
-    pair on one line, which is how a read ended up riding the write's wire. 14 px and 24 px
-    sit inside half a storage card's width at any angle, so every wire emerges from an edge
-    instead of flying past it, while staying four visibly separate lines. Each pair's label
-    sits at its own point along its wire (lp) so the pills never stack on one pixel."""
+    and an offset taken there was forty pixels on a vertical wire). The wires are bundled
+    as CABLES: each unit's read AND write run down the SAME side of the centre line - one
+    array above, the next below - with the read inner and its write further out, so "this
+    ribbon is md0's cable" reads at a glance instead of every array's two lines crossing the
+    middle on their own. The write runs ram->disk, and a reversed edge flips the perpendicular,
+    so its magnitude carries the OPPOSITE sign to land on the same physical side. drawEdges
+    then clamps every lane to what both cards can receive, which is why these numbers are
+    free to be generous. Each cable carries ONE label, sitting BETWEEN its two wires (loff)
+    and at its own point along the bus (lp): a pill is sixty-odd pixels wide while lanes are a
+    couple of dozen pixels apart, so a word placed on its own wire prints over the neighbour
+    cable's word. The write needs no label of its own - the pair's name covers both lines."""
     edges = []
     for i, u in enumerate(units):
-        lp = round(0.35 + 0.3 * i, 2)
-        edges.append({"a": "disk", "b": "ram", "id": f"e-disk-r{i}", "off": -(14 + 10 * i),
-                      "color": "#34d399", "rate": f"r:{u['name']}", "wl": f"wl-r{i}",
-                      "label": f"{u['name']} · read", "lp": lp})
-        edges.append({"a": "ram", "b": "disk", "id": f"e-disk-w{i}", "off": -(14 + 10 * i),
-                      "color": "#a78bfa", "rate": f"w:{u['name']}", "wl": f"wl-w{i}",
-                      "label": f"{u['name']} · write", "lp": lp})
+        sign = -1 if i % 2 == 0 else 1          # this array's cable: one side of the bus
+        base = 16 + 18 * (i // 2)               # and its lane moves out as arrays pile up
+        name = u["name"]
+        edges.append({"a": "disk", "b": "ram", "id": f"e-disk-r{i}", "off": sign * base,
+                      "loff": sign * (base + 12),       # the name sits between its two wires
+                      "color": "#34d399", "rate": f"r:{name}", "wl": f"wl-r{i}",
+                      "label": f"{name} read/write", "lp": round(min(0.9, 0.3 + 0.2 * i), 2)})
+        edges.append({"a": "ram", "b": "disk", "id": f"e-disk-w{i}",
+                      "off": -sign * (base + 24),       # and its write runs outside the read
+                      "color": "#a78bfa", "rate": f"w:{name}", "wl": "",
+                      "label": f"{name} read/write"})
     edges.append({"a": "ram", "b": "cpu", "id": "e-ram-cpu", "off": 0,
                   "color": "#fbbf24", "rate": "cpu"})
     edges.append({"a": "ram", "b": "gpu", "id": "e-ram-gpu", "off": 0,

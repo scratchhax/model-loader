@@ -6,14 +6,16 @@
   utilisation bar, VRAM bar and a chip per tenant) and ONE storage box for the whole box's
   storage - every mounted whole-disk array listed inside it, read green over write purple,
   because the diagram answers "what is the machine doing", not "what is the models dir
-  doing". Each storage unit's story is told by its OWN wire pair leaving that box into RAM
-  (reads in, writeback out), so the fan of wires carries the per-unit detail while the box
+  doing". Each storage unit's story is told by its OWN cable leaving that box into RAM - a
+  read (in) and its writeback running side by side down ONE side of the bus, one array per
+  side - so the fan of wires carries the per-unit detail while the box
   stays a single card to place; RAM to CPU (the memory bus) and RAM to GPU (PCIe) close
   the set. Energy pulses travel those paths, and each node's glow beats faster as its
   utilisation rises - the storage box's at its BUSIEST array. The rates follow the data:
   each storage wire pair pulses at its own unit's directional traffic (/proc/diskstats is
-  directional, so the wires are, and each pair labels itself along its wire with the unit's
-  name), above a slow floor so an idle array's wire never reads as broken. The bus and PCIe
+  directional, so the wires are, and each cable names itself between its two wires - one word
+  for the pair, the r green and the w purple like the lines they name), above a slow floor so
+  an idle array's wire never reads as broken. The bus and PCIe
   wires pulse at the destination's busyness, which is all /proc has for them - an idle CPU
   or GPU visibly stops receiving. The old per-card panels' sparklines and tenant rows live
   on the Engines pages now.
@@ -70,23 +72,26 @@
          Each wire is stroked in its own colour - the read wire green, the write wire purple,
          the memory bus amber, PCIe sky - so a wire says what it is even with no pulses on it. #}
       {% for e in edges if e.rate.startswith("r:") %}
-      <path id="e-disk-r{{ loop.index0 }}" class="machine-edge" style="stroke: rgb(16 185 129 / .55);" d="M 10,{{ 48 - 4 * loop.index0 }} L 34,{{ 48 - 4 * loop.index0 }}"/>
-      <path id="e-disk-w{{ loop.index0 }}" class="machine-edge" style="stroke: rgb(139 92 246 / .55);" d="M 34,{{ 56 + 4 * loop.index0 }} L 10,{{ 56 + 4 * loop.index0 }}"/>
+      {# The first-paint fallback mirrors the real bundling: one cable per array, even arrays
+         above the centre line and odd below, each cable's write outside its read. #}
+      {% set par = 1 if loop.index0 % 2 == 0 else -1 %}
+      <path id="e-disk-r{{ loop.index0 }}" class="machine-edge" style="stroke: rgb(16 185 129 / .55);" d="M 10,{{ 52 - 6 * par }} L 34,{{ 52 - 6 * par }}"/>
+      <path id="e-disk-w{{ loop.index0 }}" class="machine-edge" style="stroke: rgb(139 92 246 / .55);" d="M 34,{{ 52 - 15 * par }} L 10,{{ 52 - 15 * par }}"/>
       {% endfor %}
       <path id="e-ram-cpu"  class="machine-edge" style="stroke: rgb(245 158 11 / .5);" d="M 34,52 L 52,30"/>
       <path id="e-ram-gpu"  class="machine-edge" style="stroke: rgb(14 165 233 / .5);" d="M 34,52 L 80,58"/>
     </svg>
     <div id="machine-pulses" class="pointer-events-none absolute inset-0"></div>
-    {# Each storage unit's wire pair labels THEMSELVES at its midpoint, in the pair's own
-       colours and with the unit's name: the pairing of a wire and a word is painted on the
-       wire, not inferred from a card. Topmost layer: the word must never hide under a card
-       - or a wire - it describes. #}
+    {# Each storage CABLE labels itself, between its two wires, in the cable's own colours and
+       with the unit's name: the pairing of wires and word is painted on the wires, not
+       inferred from a card. One word per pair - "md0 r/w", the r green and the w purple like
+       the lines they name - because two wordy pills cannot fit in the couple of dozen pixels
+       between one array's lanes. Topmost layer: the word must never hide under a card - or a
+       wire - it describes. #}
     <div class="pointer-events-none absolute inset-0 z-30">
       {% for e in edges if e.rate.startswith("r:") %}
       <div id="wl-r{{ loop.index0 }}"
-           class="absolute -translate-x-1/2 -translate-y-1/2 rounded-full bg-slate-50/85 px-1.5 text-[9px] font-semibold text-emerald-600 dark:bg-slate-950/85 dark:text-emerald-400">{{ e.rate[2:] }} · read</div>
-      <div id="wl-w{{ loop.index0 }}"
-           class="absolute -translate-x-1/2 -translate-y-1/2 rounded-full bg-slate-50/85 px-1.5 text-[9px] font-semibold text-violet-600 dark:bg-slate-950/85 dark:text-violet-400">{{ e.rate[2:] }} · write</div>
+           class="absolute -translate-x-1/2 -translate-y-1/2 rounded-full bg-slate-50/85 px-1.5 text-[9px] font-semibold whitespace-nowrap tabular-nums text-slate-600 dark:bg-slate-950/85 dark:text-slate-300">{{ e.rate[2:] }} <span class="text-emerald-600 dark:text-emerald-400">r</span>/<span class="text-violet-600 dark:text-violet-400">w</span></div>
       {% endfor %}
     </div>
 
@@ -371,6 +376,14 @@
         return { x: ((r.left + r.width / 2 - s.left) / s.width) * 100,
                  y: ((r.top + r.height / 2 - s.top) / s.height) * 100 };
       }
+      function halfProj(k, nx, ny) {
+        // How far a card reaches along a unit normal, in pixels: the support radius of an
+        // axis-aligned box. A line running parallel to the two centres at perpendicular
+        // distance d crosses that card exactly when |d| is no greater than this.
+        var el = els[k];
+        return Math.abs(nx) * el.offsetWidth / 2 + Math.abs(ny) * el.offsetHeight / 2;
+      }
+
       function drawEdges() {
         // The perpendicular offset is measured in PIXELS, not viewBox units: the viewBox
         // is anisotropic (one unit is 1% of width on one axis and 1% of height on the
@@ -384,18 +397,37 @@
           var p = centre(e.a), q = centre(e.b);
           var dx = (q.x - p.x) / 100 * s.width, dy = (q.y - p.y) / 100 * s.height;
           var n = Math.sqrt(dx * dx + dy * dy) || 1;
-          var ox = (-dy / n) * e.off / s.width * 100;
-          var oy = (dx / n) * e.off / s.height * 100;
+          var nx = -dy / n, ny = dx / n;                    // unit normal, in pixels
+          // Then the offset is CLAMPED to what both cards can actually receive: a lane
+          // that reaches further than the narrower card is pulled back to its edge (minus
+          // a small inset), so every wire crosses both boxes and plugs into an edge no
+          // matter how many arrays exist or how narrow the browser makes the cards.
+          var lim = Math.min(halfProj(e.a, nx, ny), halfProj(e.b, nx, ny)) - 6;
+          if (lim < 0) lim = 0;
+          var mag = e.off > lim ? lim : (e.off < -lim ? -lim : e.off);
+          var ox = nx * mag / s.width * 100, oy = ny * mag / s.height * 100;
           e.path.setAttribute("d", "M " + (p.x + ox) + " " + (p.y + oy) +
                                    " L " + (q.x + ox) + " " + (q.y + oy));
           e.len = e.path.getTotalLength();
           if (e.wlEl) {
-            // Each pair's label sits at its OWN point along its wire (lp), not the shared
-            // midpoint: four parallel wires between the same two cards would otherwise put
-            // four pills on one pixel.
-            var m = e.path.getPointAtLength(e.len * (e.lp == null ? 0.5 : e.lp));
-            e.wlEl.style.left = m.x + "%";
-            e.wlEl.style.top = m.y + "%";
+            // A label lives on the VISIBLE part of its wire - the run between the two facing
+            // edges - rather than on the centre-to-centre line whose ends hide under the
+            // cards: measured against that whole line, lp put the pills right on top of the
+            // storage card's own numbers. Each cable's label also sits at its OWN point (lp)
+            // along that run, because parallel wires between the same two cards would stack
+            // their words on one pixel. Fractions survive the viewBox mapping, so a fraction
+            // of pixels is the same fraction of the path.
+            var ux = dx / n, uy = dy / n;                 // unit direction, in pixels
+            var lo = halfProj(e.a, ux, uy) + 8;           // where the wire emerges...
+            var hi = n - halfProj(e.b, ux, uy) - 8;       // ...and where it dives back in
+            var f = hi > lo ? (lo + (hi - lo) * (e.lp == null ? 0.5 : e.lp)) / n : 0.5;
+            // The word rides BETWEEN the two wires of its cable (loff), not on one of them:
+            // a pill is far wider than the gap between two lanes, so a label placed on its own
+            // line prints over the neighbouring cable's word. The same clamp applies.
+            var loff = e.loff === undefined ? mag : e.loff;
+            loff = loff > lim ? lim : (loff < -lim ? -lim : loff);
+            e.wlEl.style.left = (p.x + (q.x - p.x) * f + nx * loff / s.width * 100) + "%";
+            e.wlEl.style.top = (p.y + (q.y - p.y) * f + ny * loff / s.height * 100) + "%";
           }
         });
       }
