@@ -103,6 +103,13 @@ class TestMachine:
         assert 'id="wl-r0"' in html and 'id="wl-w0"' in html
         assert "nvme0n1 · read" in html and "nvme0n1 · write" in html
         assert "rates[e.rate]" in html and "e.wlEl.style.left" in html
+        # The fan's perpendicular offsets are measured in PIXELS: the viewBox is
+        # anisotropic - one unit is 1% of width AND 1% of height - so the old viewBox-unit
+        # offsets were forty to eighty pixels sideways on a vertically stacked pair, flung
+        # past the card edges with nothing attached. drawEdges takes the direction through
+        # the stage rect; these two conversions are what that looks like, pinned.
+        assert "(-dy / n) * e.off / s.width * 100" in html
+        assert "(dx / n) * e.off / s.height * 100" in html
         # Each pair's label sits at its own point along its wire, not the shared midpoint:
         # four parallel wires between the same two cards would stack four pills on one pixel.
         assert "e.len * (e.lp == null ? 0.5 : e.lp)" in html

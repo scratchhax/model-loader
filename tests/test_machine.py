@@ -295,8 +295,11 @@ class TestMachinePayload:
                  {"name": "md1", "read_mbps": 0.0, "write_mbps": 0.0, "iops": 0.0}]
         edges = overview._machine_edges(units)
         by_rate = {e["rate"]: e for e in edges}
-        assert by_rate["r:md0"]["off"] == by_rate["w:md0"]["off"] == -4
-        assert by_rate["r:md1"]["off"] == by_rate["w:md1"]["off"] == -8
+        # off is PIXELS applied perpendicular in true pixel space (drawEdges converts
+        # through the stage rect): 14 and 24 sit inside half a card's width at any angle,
+        # where the old viewBox percents were forty-plus pixels on a vertical wire.
+        assert by_rate["r:md0"]["off"] == by_rate["w:md0"]["off"] == -14
+        assert by_rate["r:md1"]["off"] == by_rate["w:md1"]["off"] == -24
         assert [e["id"] for e in edges[:4]] == ["e-disk-r0", "e-disk-w0",
                                                 "e-disk-r1", "e-disk-w1"]
         # And each pair's label sits at its own point along its wire: four parallel wires

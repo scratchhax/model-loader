@@ -372,11 +372,20 @@
                  y: ((r.top + r.height / 2 - s.top) / s.height) * 100 };
       }
       function drawEdges() {
+        // The perpendicular offset is measured in PIXELS, not viewBox units: the viewBox
+        // is anisotropic (one unit is 1% of width on one axis and 1% of height on the
+        // other), so an offset applied there meant 4% of HEIGHT on a horizontal wire but
+        // 4% of WIDTH - fifty, eighty pixels - on a vertical one. With storage stacked
+        // above RAM that flung every fan line past the card's edge and nothing attached;
+        // the direction is taken through the stage rect so an offset is the same real
+        // distance at any angle on any screen.
+        var s = stage.getBoundingClientRect();
         EDGES.forEach(function (e) {
           var p = centre(e.a), q = centre(e.b);
-          var dx = q.x - p.x, dy = q.y - p.y;
+          var dx = (q.x - p.x) / 100 * s.width, dy = (q.y - p.y) / 100 * s.height;
           var n = Math.sqrt(dx * dx + dy * dy) || 1;
-          var ox = (-dy / n) * e.off, oy = (dx / n) * e.off;
+          var ox = (-dy / n) * e.off / s.width * 100;
+          var oy = (dx / n) * e.off / s.height * 100;
           e.path.setAttribute("d", "M " + (p.x + ox) + " " + (p.y + oy) +
                                    " L " + (q.x + ox) + " " + (q.y + oy));
           e.len = e.path.getTotalLength();

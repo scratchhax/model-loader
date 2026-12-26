@@ -771,19 +771,22 @@ def _machine_edges(units: list[dict]) -> list[dict]:
     """The wire table the browser's pulse loop runs on: one read/write PAIR per storage
     unit out of the single storage box into RAM, plus the memory bus and PCIe.
 
-    Both wires of a pair carry the SAME perpendicular offset, and that is the trick: the
-    offset is applied along the edge's travel direction, so a reversed edge flips it -
-    same off, opposite sides. Opposite signs would stack the pair on one line, which is
-    how a read ended up riding the write's wire. Each pair's magnitude grows, so a box
-    with two arrays has a four-wire fan that never collapses, and each pair's label sits
-    at its own point along its wire (lp) so four labels never stack on one pixel."""
+    off is PIXELS, applied perpendicular to the line in true pixel space (drawEdges
+    converts through the stage rect - viewBox units are anisotropic, 1% width by 1% height,
+    and an offset taken there was forty pixels on a vertical wire). Both wires of a pair
+    carry the SAME off, and that is the trick: the perpendicular flips with an edge's
+    travel direction, so same off means opposite sides - opposite signs would stack the
+    pair on one line, which is how a read ended up riding the write's wire. 14 px and 24 px
+    sit inside half a storage card's width at any angle, so every wire emerges from an edge
+    instead of flying past it, while staying four visibly separate lines. Each pair's label
+    sits at its own point along its wire (lp) so the pills never stack on one pixel."""
     edges = []
     for i, u in enumerate(units):
         lp = round(0.35 + 0.3 * i, 2)
-        edges.append({"a": "disk", "b": "ram", "id": f"e-disk-r{i}", "off": -(4 + 4 * i),
+        edges.append({"a": "disk", "b": "ram", "id": f"e-disk-r{i}", "off": -(14 + 10 * i),
                       "color": "#34d399", "rate": f"r:{u['name']}", "wl": f"wl-r{i}",
                       "label": f"{u['name']} · read", "lp": lp})
-        edges.append({"a": "ram", "b": "disk", "id": f"e-disk-w{i}", "off": -(4 + 4 * i),
+        edges.append({"a": "ram", "b": "disk", "id": f"e-disk-w{i}", "off": -(14 + 10 * i),
                       "color": "#a78bfa", "rate": f"w:{u['name']}", "wl": f"wl-w{i}",
                       "label": f"{u['name']} · write", "lp": lp})
     edges.append({"a": "ram", "b": "cpu", "id": "e-ram-cpu", "off": 0,
