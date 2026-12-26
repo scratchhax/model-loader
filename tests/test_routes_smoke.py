@@ -202,6 +202,17 @@ def test_readonly_guard_blocks_posts_but_not_gets(web, monkeypatch):
     assert web.get("/").status_code == 200
 
 
+def test_readonly_guard_answers_htmx_posts_with_a_chip(web, monkeypatch):
+    # HTMX swaps on 2xx only, so a bare 403 made a refused button look dead: click, and
+    # nothing visibly happens - a Strata quant that "does not download" with no explanation.
+    # htmx requests get the app's blocked chip instead, reason in the tooltip.
+    monkeypatch.setattr(settings, "router_readonly", True)
+    r = web.post("/strata/install", headers={"HX-Request": "true"})
+    assert r.status_code == 200
+    assert "Blocked: read-only instance" in r.text
+    assert "read-only instance: the live Model Loader owns this action" in r.text
+
+
 def test_slow_requests_are_logged(web, monkeypatch, capsys):  # noqa: F811
     # A page that is slow mid-load cannot be diagnosed later: the next one must say what it was.
     from app import main

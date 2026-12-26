@@ -10,6 +10,7 @@ from . import db, energy, gpu_activity, hw, services
 from . import strata as strata_engine
 from . import router_api
 from .config import settings
+from .web import _blocked_chip
 from .routers import api as api_router
 from .routers import badges as badges_router
 from .routers import config as config_router
@@ -49,6 +50,12 @@ async def _readonly_guard(request: Request, call_next):
     if (settings.router_readonly
             and request.method in ("POST", "PUT", "PATCH", "DELETE")
             and not request.url.path.startswith(_READONLY_ALLOW)):
+        if request.headers.get("hx-request") == "true":
+            # HTMX swaps on 2xx only, so a bare 403 makes a refused button look dead: click,
+            # and nothing visibly happens. Answer with the app's blocked chip instead, so the
+            # reason reaches the screen the same way every other refusal does.
+            return _blocked_chip("read-only instance: the live Model Loader owns this action",
+                                 "Blocked: read-only instance")
         return JSONResponse(
             status_code=403,
             content={"detail": "read-only instance: the live Model Loader owns this action"},
