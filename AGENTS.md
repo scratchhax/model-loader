@@ -24,6 +24,7 @@ Model Loader: FastAPI + HTMX + Alpine + Tailwind (all via CDN, no frontend build
 ## Gotchas
 
 - **Dev/second instance against a live host: set `ROUTER_READONLY=true`.** A second instance otherwise races the primary over GPU start/stop/switch; the middleware in `main.py` refuses all mutating routes except `/router/`.
+- **A host-run instance needs write access to the live data dir.** The container runs as root and owns `model_loader_data/` (sqlite WAL writes `-shm`/`-wal` on every open); a dev instance running as your user 500s with `attempt to write a readonly database` until the dir is `chown`ed to you. Root keeps working regardless of ownership, so the container is unaffected.
 - Autoconfig **Fill is destructive within `AUTOCONFIG_DOMAIN`**: it clears keys it wants unset, not just writes values. Don't widen the domain casually.
 - llama-server command-line flags **override** `models.ini` silently. Per-model settings belong in the ini; container `command:` stays limited to `--models-preset`, `--host`, `--port`, `--models-max`.
 - `model =` values in ini must be **absolute** (`/models/...`); llama-server does not join them with `--models-dir`.
