@@ -1231,62 +1231,86 @@ def _diskstats_snapshot() -> dict[str, tuple[int, int, int, int]]:
     return out
 
 
-def _models_disk_device() -> str:
-    """The device backing the models dir, by longest-prefix match over /proc/mounts.
+def _storage_devices(mounts: list[tuple[str, str]] | None = None) -> list[str]:
+    """Whole-disk names backing the mounted filesystems, deduped, in mount order.
 
-    A partition name is a fine answer - disk_io_rates resolves it to the whole disk when the
-    kernel's diskstats lists that instead (nvme0n1p1 -> nvme0n1, sdb1 -> sdb). Empty when the
-    mount table does not say (an overlay, a bind the kernel reports oddly), and the caller
-    then sums every physical device it can see - one wrong disk name is worse than an
-    unnamed total.
+    The DISK unit is the box's storage, not the models dir's disk: on a box with md0 and
+    md1 both count, because the diagram answers "what is the machine doing", not "what is
+    the models dir doing". A partition name is resolved to its whole disk because diskstats
+    counts whole disks; boot partitions and snap loops are plumbing and stay out.
     """
-    target = str(settings.models_dir)
-    best_len, best = -1, ""
-    try:
-        for line in Path("/proc/mounts").read_text(encoding="utf-8").splitlines():
-            f = line.split()
-            if len(f) < 2 or not f[0].startswith("/dev/"):
-                continue
-            mp = f[1].rstrip("/") or "/"
-            # The root mount matches ANY target below it; a bare "/" would otherwise only
-            # match the models dir when the models dir IS "/".
-            if (mp == "/" or target == mp or target.startswith(mp + "/")) and len(mp) > best_len:
-                best_len, best = len(mp), f[0].rsplit("/", 1)[-1]
-    except OSError:
-        pass
-    return best
+    if mounts is None:
+        mounts = []
+        try:
+            # /proc/mounts by SOURCE NAME, not /proc/self/mountinfo's major:minor: the
+            # capacity census keys by device number, this census needs the name.
+            for line in Path("/proc/mounts").read_text(encoding="utf-8").splitlines():
+                f = line.split()
+                if len(f) >= 2 and f[0].startswith("/dev/"):
+                    mounts.append((f[0], f[1]))
+        except OSError:
+            pass
+    out: list[str] = []
+    for dev, point in mounts:
+        if point == "/boot" or point.startswith("/boot/"):
+            continue
+        name = dev.rsplit("/", 1)[-1]
+        if not name or name.startswith("loop"):
+            continue
+        # A partition name is resolved to its whole disk (md0p2 -> md0, sdb1 -> sdb) ONLY
+        # when the stripped name is itself a disk: md1 and nvme0n1 end in digits and are
+        # already whole, and stripping them would invent disks that do not exist.
+        whole = name
+        if not _DISKSTATS_RE.match(name):
+            stripped = re.sub(r"p?\d+$", "", name)
+            if _DISKSTATS_RE.match(stripped):
+                whole = stripped
+        if whole and whole not in out:
+            out.append(whole)
+    return out
 
 
-def disk_io_rates() -> dict:
-    """Read/write MB/s and IOPS on the models disk since the previous call, zeros on the first.
+def disk_io_rates(mounts: list[tuple[str, str]] | None = None) -> dict:
+    """Read/write MB/s and IOPS across the box's mounted disks since the previous call.
 
-    A delta sampler with no thread of its own: whoever asks first seeds the counters, whoever
-    asks a second later gets the rate. One stale second of idle is a small under-read, which
-    is the honest direction for a pulse rate.
+    Zeros on the first. A delta sampler with no thread of its own: whoever asks first seeds
+    the counters, whoever asks a second later gets the rate. One stale second of idle is a
+    small under-read, which is the honest direction for a pulse rate.
     """
-    out = {"read_mbps": 0.0, "write_mbps": 0.0, "iops": 0.0, "device": ""}
+    out = {"read_mbps": 0.0, "write_mbps": 0.0, "iops": 0.0, "device": "",
+           "devices": [], "units": []}
     snap = _diskstats_snapshot()
     if not snap:
         return out
-    dev = _models_disk_device()
-    if dev and dev not in snap:
-        # The mount names a partition; diskstats names whole disks. nvme0n1p1 -> nvme0n1,
-        # sdb1 -> sdb. When even the stripped name is absent, fall through to the total.
-        base = re.sub(r"p?\d+$", "", dev)
-        if base in snap:
-            dev = base
-    keys = [dev] if dev in snap else sorted(snap)
+    keys = [k for k in _storage_devices(mounts) if k in snap]
+    if not keys:
+        # No mount table to read (tests, a non-Linux dev box): every physical device it can
+        # see. One wrong disk name is worse than an unnamed total.
+        keys = sorted(snap)
+    out["devices"] = keys
+    out["device"] = " · ".join(keys)
     tot = tuple(sum(snap[k][i] for k in keys) for i in range(4))
-    out["device"] = dev if dev in snap else "+".join(keys)
     now = time.time()
     prev = _DISK_IO_CACHE.get("v")
-    _DISK_IO_CACHE["v"] = (now, tot)
-    if prev is None:
-        return out
-    dt = now - prev[0]
+    _DISK_IO_CACHE["v"] = (now, {k: snap[k] for k in keys}, tot)
+    dt = (now - prev[0]) if prev else 0.0
     if dt <= 0.05:
+        # First call, or too soon after it: zeros everywhere. The cards still render - a
+        # storage unit with no traffic since the last call is a storage unit at rest.
+        out["units"] = [{"name": k, "read_mbps": 0.0, "write_mbps": 0.0, "iops": 0.0}
+                        for k in keys]
         return out
-    d = [max(0, tot[i] - prev[1][i]) for i in range(4)]
+    p = prev[1]
+    # Per storage unit: the diagram gives every mounted array its own wire pair to RAM, so
+    # every array's traffic is its own number, not a share of a pooled one.
+    out["units"] = [
+        {"name": k,
+         "read_mbps": round(max(0, snap[k][0] - p[k][0]) * 512 / 1e6 / dt, 1),
+         "write_mbps": round(max(0, snap[k][1] - p[k][1]) * 512 / 1e6 / dt, 1),
+         "iops": round((max(0, snap[k][2] - p[k][2])
+                        + max(0, snap[k][3] - p[k][3])) / dt, 1)}
+        for k in keys if k in p]
+    d = [max(0, tot[i] - prev[2][i]) for i in range(4)]
     out["read_mbps"] = round(d[0] * 512 / 1e6 / dt, 1)
     out["write_mbps"] = round(d[1] * 512 / 1e6 / dt, 1)
     out["iops"] = round((d[2] + d[3]) / dt, 1)

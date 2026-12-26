@@ -230,7 +230,9 @@ def _wire(monkeypatch, comfy=None):
     monkeypatch.setattr(overview.hw, "host_ram_available_gb", lambda: 40.0)
     monkeypatch.setattr(overview.hw, "strata_arena_gb", lambda: 0.0)
     monkeypatch.setattr(overview.hw, "disk_io_rates", lambda: {
-        "read_mbps": 12.0, "write_mbps": 3.0, "iops": 40.0, "device": "nvme0n1"})
+        "read_mbps": 12.0, "write_mbps": 3.0, "iops": 40.0, "device": "nvme0n1",
+        "devices": ["nvme0n1"],
+        "units": [{"name": "nvme0n1", "read_mbps": 12.0, "write_mbps": 3.0, "iops": 40.0}]})
     monkeypatch.setattr(overview.hw, "host_mem_io_rates", lambda: {
         "read_mbps": 3.0, "write_mbps": 0.4})
     monkeypatch.setattr(overview.hw, "host_core_rates", lambda: [4.0, 91.0, 0.0, 55.0])

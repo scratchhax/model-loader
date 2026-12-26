@@ -74,23 +74,32 @@ class TestMachine:
         # One path per connection, the dots live on their own layer, and both the movement
         # (requestAnimationFrame) and the numbers (a /machine/data poll) run off the stable
         # DOM - no HTMX swap ever restarts a pulse.
-        for edge in ("e-disk-ram", "e-ram-disk", "e-ram-cpu", "e-ram-gpu"):
+        for edge in ("e-u0-ram", "e-ram-u0", "e-ram-cpu", "e-ram-gpu"):
             assert f'id="{edge}"' in html
         assert 'id="machine-pulses"' in html
         assert "requestAnimationFrame" in html and 'fetch("/machine/data"' in html
         for node in ("machine-node-cpu", "machine-node-ram",
-                     "machine-node-disk", "machine-node-gpu"):
+                     "machine-node-u0", "machine-node-gpu"):
             assert f'id="{node}"' in html
         assert "prefers-reduced-motion" in html
         # The pulse colours are the labels' colours: reads green, writes purple, the bus
         # amber, PCIe sky - a dot and the word it describes are never two colours apart.
-        assert 'b: "ram", off: -2.5, color: "#34d399"' in html
-        assert 'b: "disk", off: -2.5, color: "#a78bfa"' in html
-        assert 'b: "cpu", off: 0, color: "#fbbf24"' in html
-        assert 'b: "gpu", off: 0, color: "#38bdf8"' in html
+        # The wire table arrives as JSON and every storage unit carries its OWN pair: the
+        # r:/w: rates are that unit's own directional traffic, so a box with two arrays
+        # has two green reads and two purple writes, never one pooled pair.
+        assert '"rate": "r:nvme0n1"' in html and '"rate": "w:nvme0n1"' in html
+        assert '"rate": "cpu"' in html and '"rate": "gpu"' in html
+        # And the wires say it themselves: each is stroked in its own colour even with no
+        # pulses on it, and each pair labels itself at its midpoint in the same colours and
+        # with its unit's name - the pairing of a wire and a word is painted on the wire,
+        # not inferred from a card.
+        assert "stroke: rgb(16 185 129" in html and "stroke: rgb(139 92 246" in html
+        assert 'id="wl-u0-r"' in html and 'id="wl-u0-w"' in html
+        assert "nvme0n1 · read" in html and "nvme0n1 · write" in html
+        assert "rates[e.rate]" in html and "e.wlEl.style.left" in html
         # The poll patches the coloured sub lines as MARKUP - their words are spans - so a
         # textContent write would leave the tags showing as text on every poll.
-        assert 'rich("machine-disk-sub", d.disk && d.disk.sub)' in html
+        assert 'rich("machine-u' in html                       # per-unit subs, by index
         assert 'rich("machine-ram-sub", d.ram && d.ram.sub)' in html
         assert 'rich("machine-cpu-sub", d.cpu && d.cpu.sub)' in html
 
@@ -99,10 +108,10 @@ class TestMachine:
         # Every unit is a grabbable wrapper, the arrangement survives a reload, and the paths
         # are recomputed from the node centres each frame - a dragged card takes its wires
         # with it instead of leaving them pointing at where it used to be.
-        for unit in ("machine-unit-disk", "machine-unit-ram",
+        for unit in ("machine-unit-u0", "machine-unit-ram",
                      "machine-unit-cpu", "machine-unit-gpu"):
             assert f'id="{unit}"' in html
-        assert "ml-machine-pos-v1" in html and "pointerdown" in html
+        assert "ml-machine-pos-v2" in html and "pointerdown" in html
         assert "getPointAtLength" in html and "drawEdges" in html
         # The dashboard lives on a widescreen AND on a portrait monitor: two default
         # layouts, picked by the same orientation query the stage height uses.
@@ -118,6 +127,11 @@ class TestMachine:
         # always holds the whole arrangement.
         assert 'id="machine-stage" class="relative mt-2 h-[18rem]"' in html
         assert "#machine-stage { height: 27rem; }" in html
+        # The base height is ALSO in the fragment's own <style> block: the inline script
+        # runs the moment the fragment is inserted and the Tailwind CDN has not styled the
+        # DOM yet - the stage measured zero height, every clamp came back null, and the
+        # cards stayed stacked at their markup defaults (one disk card under another).
+        assert "#machine-stage { height: 18rem; }" in html
         assert "fitStage" not in html and "machine-autofit" not in html
         assert "style.height" not in html
         assert "el.offsetWidth / 2" in html and "el.offsetHeight / 2" in html
@@ -136,9 +150,9 @@ class TestMachine:
 
     def test_the_unit_cards_do_not_breathe_with_their_text(self, monkeypatch):
         html = _machine_html(monkeypatch)
-        # The readings wrap: a models disk's nine-device total runs two lines where an idle
-        # box's is one, and the strata arena note comes and goes with the container. Every
-        # unit's sub line reserves the same two lines, so a card's size never depends on
+        # The readings wrap: a disk's sub line runs two lines when it is busy and the strata
+        # arena note comes and goes with the container. Every unit's sub line - CPU, RAM and
+        # each storage card - reserves the same two lines, so a card's size never depends on
         # what its text happens to say - and with the stage fixed too, nothing breathes.
         assert html.count("line-clamp-2 h-[2.75em]") == 3
         # The thermals never wrap either: they are one line beside a truncating name.

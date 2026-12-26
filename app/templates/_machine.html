@@ -2,14 +2,19 @@
 {#
   THE MACHINE - the box as one diagram instead of one panel per GPU.
 
-  Four units as nodes: CPU, RAM, GPU (both cards inside the one node, each with its
-  utilisation bar, VRAM bar and a chip per tenant) and Disk. Connections where the box
-  actually has them: disk to RAM both ways (page-cache reads in, writeback out), RAM to
-  CPU (the memory bus), RAM to GPU (PCIe). Energy pulses travel those paths and the rate
-  of pulses flowing INTO a unit is that unit's own utilisation - an idle unit visibly
-  stops receiving, a busy one gets a stream - and each node's glow beats faster as its
-  utilisation rises. The old per-card panels' sparklines and tenant rows live on the
-  Engines pages now; this box answers "what is the machine doing" at a glance.
+  The units as nodes: CPU, RAM, GPU (both cards inside the one node, each with its
+  utilisation bar, VRAM bar and a chip per tenant) and one card per storage unit -
+  every mounted whole-disk array, each named and each speaking for itself, because the
+  diagram answers "what is the machine doing", not "what is the models dir doing".
+  Connections where the box actually has them: EVERY storage unit to RAM, both ways (its
+  reads in, its writeback out), RAM to CPU (the memory bus), RAM to GPU (PCIe). Energy
+  pulses travel those paths, and each node's glow beats faster as its utilisation rises.
+  The rates follow the data: each storage wire pair pulses at its own unit's own
+  directional traffic (/proc/diskstats is directional, so the wires are, and each pair
+  labels itself at its midpoint with the unit's name), above a slow floor so an idle
+  array's wire never reads as broken. The bus and PCIe wires pulse at the destination's
+  busyness, which is all /proc has for them - an idle CPU or GPU visibly stops receiving.
+  The old per-card panels' sparklines and tenant rows live on the Engines pages now.
 
   The colours are one vocabulary: a READ is green and a WRITE is purple, on the wires that
   carry them and in the words on the cards (the disk node's read/write, RAM's page-cache
@@ -49,32 +54,57 @@
   <div class="flex items-baseline justify-between gap-3">
     <h2 class="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500 dark:text-slate-400">The machine</h2>
     <span class="hidden text-[10px] text-slate-400 dark:text-slate-500 md:inline"
-          title="Pulses travel each connection and the rate flowing into a unit is that unit's own utilisation: CPU load, RAM in use, GPU compute, disk I/O. Drag a unit to rearrange the diagram; it stays where you put it.">
+          title="Pulses travel each connection and the rate flowing into a unit is that unit's own utilisation: CPU load, RAM in use, GPU compute, and each disk's own read/write traffic. Drag a unit to rearrange the diagram; it stays where you put it.">
       pulses into a unit at its own utilisation · drag a unit to rearrange</span>
   </div>
 
   <div id="machine-stage" class="relative mt-2 h-[18rem]">
     <svg class="absolute inset-0 h-full w-full" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
       {# The d attributes are the widescreen defaults so a first paint without JS still shows
-         the wiring; the script recomputes every path from the node centres on its first frame. #}
-      <path id="e-disk-ram" class="machine-edge" d="M 10,49.5 L 34,49.5"/>
-      <path id="e-ram-disk" class="machine-edge" d="M 34,54.5 L 10,54.5"/>
-      <path id="e-ram-cpu"  class="machine-edge" d="M 34,52 L 52,30"/>
-      <path id="e-ram-gpu"  class="machine-edge" d="M 34,52 L 80,58"/>
+         the wiring; the script recomputes every path from the node centres on its first frame.
+         Each wire is stroked in its own colour - the read wire green, the write wire purple,
+         the memory bus amber, PCIe sky - so a wire says what it is even with no pulses on it. #}
+      {% for u in disk.units %}
+      {% set top = 50 if (disk.units | length) < 2
+                   else 20 + 60 * loop.index0 / ((disk.units | length) - 1) %}
+      <path id="e-u{{ loop.index0 }}-ram" class="machine-edge" style="stroke: rgb(16 185 129 / .55);" d="M 10,{{ top }} L 34,52"/>
+      <path id="e-ram-u{{ loop.index0 }}" class="machine-edge" style="stroke: rgb(139 92 246 / .55);" d="M 34,52 L 10,{{ top }}"/>
+      {% endfor %}
+      <path id="e-ram-cpu"  class="machine-edge" style="stroke: rgb(245 158 11 / .5);" d="M 34,52 L 52,30"/>
+      <path id="e-ram-gpu"  class="machine-edge" style="stroke: rgb(14 165 233 / .5);" d="M 34,52 L 80,58"/>
     </svg>
     <div id="machine-pulses" class="pointer-events-none absolute inset-0"></div>
+    {# Each storage unit's wire pair labels THEMSELVES at its midpoint, in the pair's own
+       colours and with the unit's name: the pairing of a wire and a word is painted on the
+       wire, not inferred from a card. z-10: a wire that passes under a card still carries
+       its label on top of it - the word must not disappear under the box it crosses. #}
+    <div class="pointer-events-none absolute inset-0 z-10">
+      {% for u in disk.units %}
+      <div id="wl-u{{ loop.index0 }}-r"
+           class="absolute -translate-x-1/2 -translate-y-1/2 rounded-full bg-slate-50/85 px-1.5 text-[9px] font-semibold text-emerald-600 dark:bg-slate-950/85 dark:text-emerald-400">{{ u.name }} · read</div>
+      <div id="wl-u{{ loop.index0 }}-w"
+           class="absolute -translate-x-1/2 -translate-y-1/2 rounded-full bg-slate-50/85 px-1.5 text-[9px] font-semibold text-violet-600 dark:bg-slate-950/85 dark:text-violet-400">{{ u.name }} · write</div>
+      {% endfor %}
+    </div>
 
-    {# ---- DISK ---- #}
-    <div class="machine-unit" id="machine-unit-disk" style="left: 10%; top: 52%;">
-      <div id="machine-node-disk" class="machine-card machine-beat w-44 px-3 py-2 sm:w-48"
+  {# The wire table and the storage census, rendered once as JSON: the browser's pulse loop
+     builds its edges from exactly these, so the markup's wires and the script's wires can
+     never disagree about what exists or which rate feeds it. #}
+  <script type="application/json" id="machine-edges">{{ {"disks": disks, "edges": edges} | tojson }}</script>
+
+    {# ---- DISK: one card per storage unit, each with its own wire pair to RAM ---- #}
+    {% for u in disk.units %}
+    <div class="machine-unit" id="machine-unit-u{{ loop.index0 }}" style="left: 10%; top: 50%;">
+      <div id="machine-node-u{{ loop.index0 }}" class="machine-card machine-beat w-44 px-3 py-2 sm:w-48"
            style="--ml-node-glow: rgba(16,185,129,.45);">
         <div class="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500 dark:text-slate-400">
-          {{ icon('hard-drive', 11) }} Disk
+          {{ icon('hard-drive', 11) }} {{ u.name }}
         </div>
-        <div id="machine-disk-num" class="mt-0.5 font-mono text-lg font-semibold tabular-nums text-slate-900 dark:text-slate-100">{{ disk.num }}</div>
-        <div id="machine-disk-sub" class="line-clamp-2 h-[2.75em] text-[10px] leading-snug tabular-nums text-slate-500 dark:text-slate-400">{{ disk.sub | safe }}</div>
+        <div id="machine-u{{ loop.index0 }}-num" class="mt-0.5 font-mono text-lg font-semibold tabular-nums text-slate-900 dark:text-slate-100">{{ u.num }}</div>
+        <div id="machine-u{{ loop.index0 }}-sub" class="line-clamp-2 h-[2.75em] text-[10px] leading-snug tabular-nums text-slate-500 dark:text-slate-400">{{ u.sub | safe }}</div>
       </div>
     </div>
+    {% endfor %}
 
     {# ---- RAM ---- #}
     <div class="machine-unit" id="machine-unit-ram" style="left: 34%; top: 52%;">
@@ -174,6 +204,12 @@
       50%      { box-shadow: 0 0 16px -2px var(--ml-node-glow); }
     }
     .machine-beat { animation: machine-beat 4s ease-in-out infinite; }
+    /* The stage's height lives HERE, not only in Tailwind's h-[18rem]: the fragment's
+       inline script runs the moment the fragment is inserted, and the Tailwind CDN has not
+       styled the DOM yet - the stage measured zero height, every clamp came back null and
+       the cards stayed stacked at their markup defaults. A rule in this block is parsed
+       with the fragment, so the geometry is real when place() runs. */
+    #machine-stage { height: 18rem; }
     /* The portrait column needs a taller stage than the wide fan; the script picks the
        layout off the same query, so CSS and JS never disagree about which screen this is. */
     @media (orientation: portrait) {
@@ -189,7 +225,13 @@
       var stage = document.getElementById("machine-stage");
       if (!stage) return;
       var layer = document.getElementById("machine-pulses");
-      var UNITS = ["disk", "ram", "cpu", "gpu"];
+      // The wire table and the storage census arrive rendered once, as JSON: the pulse loop
+      // builds its edges from exactly the wires the markup drew, so the two can never
+      // disagree about what exists or which rate feeds it.
+      var MODEL = JSON.parse(document.getElementById("machine-edges").textContent);
+      var NDISK = (MODEL.disks || []).length;
+      var UNITS = ["ram", "cpu", "gpu"];
+      for (var ui = 0; ui < NDISK; ui++) UNITS.push("u" + ui);
       var els = {};
       UNITS.forEach(function (k) { els[k] = document.getElementById("machine-unit-" + k); });
 
@@ -212,36 +254,41 @@
         return "rgb(" + HEAT[HEAT.length - 1][1].join(",") + ")";
       }
 
-      // Each path carries pulses INTO its destination unit; the rate is that unit's. The
-      // offsets separate the disk<->ram pair into two visible wires running the same way.
-      // The colours are the labels' colours: a read is green and a write is purple, on the
-      // wires that carry them and in the words on the cards; the memory bus is amber and
-      // PCIe sky. A dot's colour says what runs along its wire.
-      var EDGES = [
-        { a: "disk", b: "ram", off: -2.5, color: "#34d399" },   // a read: disk into RAM
-        { a: "ram", b: "disk", off: -2.5, color: "#a78bfa" },   // a write: RAM back out
-        { a: "ram", b: "cpu", off: 0, color: "#fbbf24" },       // the memory bus
-        { a: "ram", b: "gpu", off: 0, color: "#38bdf8" },       // PCIe
-      ].map(function (e) {
+      // Each path carries pulses INTO its destination unit. The rate is that unit's own
+      // utilisation - EXCEPT on the storage pairs, where /proc/diskstats is directional and
+      // so the wires are: a unit's read wire pulses at its reads, its write wire at its
+      // writes, above a slow floor so an idle array's wire never reads as broken. Both
+      // wires of a pair carry the SAME perpendicular offset - a reversed edge flips the
+      // offset along its travel direction, so same off means opposite sides; opposite
+      // signs stack the pair on one line. The colours are the labels' colours: a read is
+      // green and a write is purple, on the wires that carry them, in the words on the
+      // cards, and in the wires' own midpoint labels - a dot, a word and a stroke are
+      // never two colours apart.
+      var EDGES = MODEL.edges.map(function (e) {
         e.path = document.getElementById("e-" + e.a + "-" + e.b);
+        e.wlEl = e.wl ? document.getElementById(e.wl) : null;
         e.len = 1;
         e.acc = Math.random();
         return e;
       });
 
       // ---- where the units sit ----
-      var STORE = "ml-machine-pos-v1";
+      var STORE = "ml-machine-pos-v2";   // v1: arrangements from the resizing-box era, where
+                                         // saved tops were re-expressed against a fitted
+                                         // height; on a fixed box they crushed the cards.
       var saved = {};
       try { saved = JSON.parse(localStorage.getItem(STORE) || "{}") || {}; } catch (err) { saved = {}; }
       var portrait = window.matchMedia("(orientation: portrait)");
       var LAYOUTS = {
-        // Widescreen: a bus left to right - disk into RAM, then CPU and GPU hanging off it.
-        // The box is 18rem tall, so the two right-hand cards cannot stack: CPU rides the
-        // middle of the bus and GPU takes the far right, the only place its height fits.
-        wide:  { disk: [10, 52], ram: [34, 52], cpu: [52, 30], gpu: [80, 58] },
-        // Portrait at any width: two columns zig-zagged, because four cards side by side
-        // collide on a tall screen. 27rem: left column disk+cpu, right column ram+gpu.
-        stack: { disk: [22, 11], ram: [55, 21], cpu: [28, 55], gpu: [68, 71] },
+        // Widescreen: a bus left to right - storage into RAM, then CPU and GPU hanging off
+        // it. The box is 18rem tall, so the two right-hand cards cannot stack: CPU rides
+        // the middle of the bus and GPU takes the far right, the only place it fits. The
+        // storage units are NOT here: however many the box has, they fan down the empty
+        // left column (defaultPos).
+        wide:  { ram: [34, 52], cpu: [52, 30], gpu: [80, 58] },
+        // Portrait at any width: two columns zig-zagged, because cards side by side collide
+        // on a tall screen. 27rem: left column cpu, right column ram+gpu.
+        stack: { ram: [55, 21], cpu: [28, 55], gpu: [68, 71] },
       };
       // The box is a FIXED size, so every position is clamped by the card's OWN extents: a
       // centre never comes closer than half a card to any edge, and the whole card stays
@@ -255,11 +302,26 @@
         return [Math.round(cx / s.width * 1000) / 10,
                 Math.round(cy / s.height * 1000) / 10];
       }
-      function place() {
+      function defaultPos(k) {
         var d = portrait.matches ? LAYOUTS.stack : LAYOUTS.wide;
+        if (k.charAt(0) === "u") {
+          // Storage units fan down the LEFT column, evenly spread for however many the box
+          // has. Portrait fans clear of the CPU card's spot in the column (it owns the
+          // middle); a lone unit drops to the bottom there, or centres on widescreen where
+          // the column is empty. The spread keeps card halves apart on the fixed stage.
+          var i = parseInt(k.slice(1), 10);
+          var left = portrait.matches ? 15 : 10;
+          var lo = portrait.matches ? 25 : 20, hi = portrait.matches ? 85 : 80;
+          var top = NDISK < 2 ? (portrait.matches ? 85 : 50)
+                  : lo + (hi - lo) * i / (NDISK - 1);
+          return [left, Math.round(top * 10) / 10];
+        }
+        return d[k];
+      }
+      function place() {
         var s = stage.getBoundingClientRect();
         UNITS.forEach(function (k) {
-          var p = saved[k] || d[k];
+          var p = saved[k] || defaultPos(k);
           p = clampPct(els[k], s, Math.min(90, Math.max(8, p[0])),
                                  Math.min(94, Math.max(3, p[1])));
           saved[k] = p;
@@ -324,11 +386,16 @@
           e.path.setAttribute("d", "M " + (p.x + ox) + " " + (p.y + oy) +
                                    " L " + (q.x + ox) + " " + (q.y + oy));
           e.len = e.path.getTotalLength();
+          if (e.wlEl) {
+            var m = e.path.getPointAtLength(e.len / 2);
+            e.wlEl.style.left = m.x + "%";
+            e.wlEl.style.top = m.y + "%";
+          }
         });
       }
 
       // ---- pulses: into a unit at that unit's own utilisation ----
-      var rates = { cpu: 0, ram: 0, gpu: 0, disk: 0 };
+      var rates = { cpu: 0, ram: 0, gpu: 0 };
       var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       var dots = [];
 
@@ -349,7 +416,7 @@
         if (!reduce) {
           for (var i = 0; i < EDGES.length; i++) {
             var e = EDGES[i];
-            e.acc += dt * (rates[e.b] || 0) * 2.2;
+            e.acc += dt * (rates[e.rate] || 0) * 2.2;
             while (e.acc >= 1) { e.acc -= 1; spawn(e); }
           }
           for (var j = dots.length - 1; j >= 0; j--) {
@@ -401,8 +468,11 @@
             }
             txt("machine-ram-num", d.ram && d.ram.num);
             rich("machine-ram-sub", d.ram && d.ram.sub);
-            txt("machine-disk-num", d.disk && d.disk.num);
-            rich("machine-disk-sub", d.disk && d.disk.sub);
+            var units = (d.disk && d.disk.units) || [];
+            for (var pi = 0; pi < units.length; pi++) {
+              txt("machine-u" + pi + "-num", units[pi].num);
+              rich("machine-u" + pi + "-sub", units[pi].sub);
+            }
             (d.gpus || []).forEach(function (g) {
               txt("machine-gpu-" + g.idx + "-num", g.num);
               txt("machine-gpu-" + g.idx + "-therm", g.therm_txt);
@@ -416,8 +486,10 @@
             });
             beat("machine-node-cpu", rates.cpu);
             beat("machine-node-ram", rates.ram);
-            beat("machine-node-disk", rates.disk);
             beat("machine-node-gpu", d.gpu_rate || 0);
+            for (var bi = 0; bi < units.length; bi++) {
+              beat("machine-node-u" + bi, rates["d:" + units[bi].name]);
+            }
           })
           .catch(function () { /* a failed poll leaves the last numbers on screen */ });
       }

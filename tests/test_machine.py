@@ -1,10 +1,11 @@
 """The machine diagram's new telemetry, its payload math, and its two endpoints.
 
-The disk sampler is the box's first I/O figure - hw.py knew capacity only - a delta over
-/proc/diskstats, pinned to the models disk when the mount table says which that is and
-totalling every device it can see when it does not. The payload turns each unit's telemetry
-into a pulse rate (the rate INTO a unit is that unit's own utilisation), /machine renders
-the topology once, and /machine/data re-answers it every second for the browser's patch loop.
+The disk sampler is the box's I/O figure - hw.py knew capacity only - a delta over
+/proc/diskstats across EVERY mounted whole-disk (boot partitions and snap loops are
+plumbing), with per-unit numbers because the diagram gives each storage unit its own wire
+pair to RAM. The payload turns each unit's telemetry into pulse rates (a wire pulses at
+its own unit's own directional traffic), /machine renders the topology once, and
+/machine/data re-answers it every second for the browser's patch loop.
 """
 from __future__ import annotations
 
@@ -75,98 +76,119 @@ class TestDiskstatsParsing:
         assert hw._diskstats_snapshot() == {}
 
 
-class TestModelsDiskDevice:
-    def test_the_mount_that_names_the_models_dir_wins(self, monkeypatch):
-        monkeypatch.setattr(hw, "Path", _fake_path({"/proc/mounts": MOUNTS}))
-        monkeypatch.setattr(settings, "models_dir", "/models")
-        assert hw._models_disk_device() == "sdb1"
+class TestStorageDevices:
+    def test_every_mounted_whole_disk_counts(self):
+        # md0 and md1 both back a mounted filesystem and both answer for the box; the boot
+        # partition and the snap loops are plumbing, not storage anyone watches.
+        mounts = [("/dev/md0p2", "/"), ("/dev/md1", "/HDDPool"),
+                  ("/dev/nvme2n1p1", "/boot/efi"), ("/dev/loop0", "/snap/core20/2922")]
+        assert hw._storage_devices(mounts) == ["md0", "md1"]
 
-    def test_a_nested_mount_beats_the_one_above_it(self, monkeypatch):
-        mounts = MOUNTS + "/dev/nvme0n1p1 /models/deep ext4 rw 0 0\n"
-        monkeypatch.setattr(hw, "Path", _fake_path({"/proc/mounts": mounts}))
-        monkeypatch.setattr(settings, "models_dir", "/models/deep")
-        assert hw._models_disk_device() == "nvme0n1p1"
+    def test_two_mounts_on_one_disk_are_one_disk(self):
+        # Bind mounts of the same device share its counters; naming it twice would name it
+        # once too many.
+        assert hw._storage_devices([("/dev/md0p2", "/"), ("/dev/md0p2", "/var/lib/docker")]) == ["md0"]
 
-    def test_the_root_mount_matches_anything_below_it(self, monkeypatch):
-        # A models dir on the root filesystem: without the "/" special case the only mount
-        # that covers it matches nothing, and the disk goes unnamed.
-        mounts = "/dev/nvme0n1p1 / ext4 rw,relatime 0 0\ntmpfs /dev/shm tmpfs rw 0 0\n"
-        monkeypatch.setattr(hw, "Path", _fake_path({"/proc/mounts": mounts}))
-        monkeypatch.setattr(settings, "models_dir", "/home/someone/models")
-        assert hw._models_disk_device() == "nvme0n1p1"
-
-    def test_no_device_mount_says_nothing(self, monkeypatch):
-        monkeypatch.setattr(hw, "Path",
-                            _fake_path({"/proc/mounts": "tmpfs /dev/shm tmpfs rw 0 0\n"}))
-        monkeypatch.setattr(settings, "models_dir", "/models")
-        assert hw._models_disk_device() == ""
+    def test_boot_is_excluded_even_when_it_is_passed(self):
+        assert hw._storage_devices([("/dev/nvme2n1p1", "/boot/efi")]) == []
 
 
 class TestDiskIoRates:
     def test_the_first_call_seeds_the_counters_and_returns_zeros(self, monkeypatch):
-        monkeypatch.setattr(hw, "_models_disk_device", lambda: "nvme0n1")
         monkeypatch.setattr(hw, "_diskstats_snapshot",
                             lambda: {"nvme0n1": (100, 50, 10, 5)})
         monkeypatch.setattr(hw.time, "time", lambda: 1000.0)
-        assert hw.disk_io_rates() == {
-            "read_mbps": 0.0, "write_mbps": 0.0, "iops": 0.0, "device": "nvme0n1"}
+        assert hw.disk_io_rates(mounts=[("/dev/nvme0n1p1", "/")]) == {
+            "read_mbps": 0.0, "write_mbps": 0.0, "iops": 0.0,
+            "device": "nvme0n1", "devices": ["nvme0n1"],
+            "units": [{"name": "nvme0n1", "read_mbps": 0.0, "write_mbps": 0.0, "iops": 0.0}]}
 
     def test_the_rates_are_the_delta_over_the_previous_call(self, monkeypatch):
-        monkeypatch.setattr(hw, "_models_disk_device", lambda: "nvme0n1")
         snap = {"nvme0n1": [0, 0, 0, 0], "sdb": [9, 9, 9, 9]}   # lists: mutated between calls
         monkeypatch.setattr(hw, "_diskstats_snapshot", lambda: snap)
         t = [1000.0]
         monkeypatch.setattr(hw.time, "time", lambda: t[0])
-        hw.disk_io_rates()                                        # seed at zero
+        mounts = [("/dev/nvme0n1p1", "/")]
+        hw.disk_io_rates(mounts=mounts)                          # seed at zero
         snap["nvme0n1"] = [1953125, 3906250, 1000, 500]
         t[0] = 1001.0
-        # 1953125 sectors x 512 B = 1 GB in a second; the other disk is not counted at all.
-        assert hw.disk_io_rates() == {
-            "read_mbps": 1000.0, "write_mbps": 2000.0, "iops": 1500.0, "device": "nvme0n1"}
+        # 1953125 sectors x 512 B = 1 GB in a second; sdb is not mounted on this box, so
+        # its counters are not counted at all.
+        assert hw.disk_io_rates(mounts=mounts) == {
+            "read_mbps": 1000.0, "write_mbps": 2000.0, "iops": 1500.0,
+            "device": "nvme0n1", "devices": ["nvme0n1"],
+            "units": [{"name": "nvme0n1", "read_mbps": 1000.0,
+                       "write_mbps": 2000.0, "iops": 1500.0}]}
         # Counters that went backwards read as idle, never negative.
         snap["nvme0n1"] = [10, 10, 10, 10]
         t[0] = 1002.0
-        assert hw.disk_io_rates()["read_mbps"] == 0.0
+        assert hw.disk_io_rates(mounts=mounts)["read_mbps"] == 0.0
 
-    def test_an_unknown_models_disk_totals_every_device_it_can_see(self, monkeypatch):
-        monkeypatch.setattr(hw, "_models_disk_device", lambda: "")
+    def test_every_mounted_disk_is_summed_and_named(self, monkeypatch):
+        # The box has two arrays and both speak for themselves: the totals count both and
+        # name both, and EACH array carries its own per-unit numbers - the diagram gives
+        # every storage unit its own wire pair to RAM, so its traffic is its own number,
+        # not a share of a pooled one.
         snap = {"nvme0n1": [0, 0, 0, 0], "sdb": [0, 0, 0, 0]}
         monkeypatch.setattr(hw, "_diskstats_snapshot", lambda: snap)
         t = [1000.0]
         monkeypatch.setattr(hw.time, "time", lambda: t[0])
-        hw.disk_io_rates()
+        mounts = [("/dev/nvme0n1p1", "/"), ("/dev/sdb1", "/models")]
+        hw.disk_io_rates(mounts=mounts)
         snap["nvme0n1"] = [1953125, 0, 0, 0]
         snap["sdb"] = [0, 0, 0, 100]
         t[0] = 1001.0
-        out = hw.disk_io_rates()
-        assert out["device"] == "nvme0n1+sdb"       # named for the sum, not a lie about one disk
+        out = hw.disk_io_rates(mounts=mounts)
+        assert out["device"] == "nvme0n1 · sdb"
+        assert out["devices"] == ["nvme0n1", "sdb"]
+        assert out["read_mbps"] == 1000.0 and out["iops"] == 100.0
+        assert out["units"] == [
+            {"name": "nvme0n1", "read_mbps": 1000.0, "write_mbps": 0.0, "iops": 0.0},
+            {"name": "sdb", "read_mbps": 0.0, "write_mbps": 0.0, "iops": 100.0}]
+
+    def test_no_mount_table_totals_every_device_it_can_see(self, monkeypatch):
+        # Tests and non-Linux dev boxes: with nothing to read the mount table says, every
+        # physical device counts - an unnamed total beats one wrong disk name.
+        snap = {"nvme0n1": [0, 0, 0, 0], "sdb": [0, 0, 0, 0]}
+        monkeypatch.setattr(hw, "_diskstats_snapshot", lambda: snap)
+        t = [1000.0]
+        monkeypatch.setattr(hw.time, "time", lambda: t[0])
+        hw.disk_io_rates(mounts=[])
+        snap["nvme0n1"] = [1953125, 0, 0, 0]
+        snap["sdb"] = [0, 0, 0, 100]
+        t[0] = 1001.0
+        out = hw.disk_io_rates(mounts=[])
+        assert out["device"] == "nvme0n1 · sdb"
         assert out["read_mbps"] == 1000.0 and out["iops"] == 100.0
 
     def test_a_call_within_fifty_ms_of_the_last_reads_nothing(self, monkeypatch):
-        monkeypatch.setattr(hw, "_models_disk_device", lambda: "nvme0n1")
         snap = {"nvme0n1": [0, 0, 0, 0]}
         monkeypatch.setattr(hw, "_diskstats_snapshot", lambda: snap)
         t = [1000.0]
         monkeypatch.setattr(hw.time, "time", lambda: t[0])
-        hw.disk_io_rates()
+        mounts = [("/dev/nvme0n1p1", "/")]
+        hw.disk_io_rates(mounts=mounts)
         snap["nvme0n1"] = [1953125, 0, 0, 0]
         t[0] = 1000.01
-        assert hw.disk_io_rates()["read_mbps"] == 0.0
+        assert hw.disk_io_rates(mounts=mounts)["read_mbps"] == 0.0
 
     def test_a_partition_mount_resolves_to_the_whole_disk(self, monkeypatch):
         # The mount says nvme0n1p1; diskstats says nvme0n1. The rates are the disk's, and
-        # the other disk in the box is not counted.
-        monkeypatch.setattr(hw, "_models_disk_device", lambda: "nvme0n1p1")
+        # the other disk in the box - unmounted here - is not counted.
         snap = {"nvme0n1": [0, 0, 0, 0], "sda": [0, 0, 0, 0]}
         monkeypatch.setattr(hw, "_diskstats_snapshot", lambda: snap)
         t = [1000.0]
         monkeypatch.setattr(hw.time, "time", lambda: t[0])
-        hw.disk_io_rates()
+        mounts = [("/dev/nvme0n1p1", "/")]
+        hw.disk_io_rates(mounts=mounts)
         snap["nvme0n1"] = [1953125, 0, 0, 0]
         snap["sda"] = [0, 0, 0, 500]
         t[0] = 1001.0
-        out = hw.disk_io_rates()
-        assert out == {"read_mbps": 1000.0, "write_mbps": 0.0, "iops": 0.0, "device": "nvme0n1"}
+        out = hw.disk_io_rates(mounts=mounts)
+        assert out == {"read_mbps": 1000.0, "write_mbps": 0.0, "iops": 0.0,
+                       "device": "nvme0n1", "devices": ["nvme0n1"],
+                       "units": [{"name": "nvme0n1", "read_mbps": 1000.0,
+                                  "write_mbps": 0.0, "iops": 0.0}]}
 
 
 class TestMemIoRates:
@@ -247,11 +269,36 @@ class TestMachinePayload:
     def test_each_units_pulse_rate_is_its_own_utilisation(self, monkeypatch):
         _wire(monkeypatch)
         p = overview._machine_payload(LLM)
-        # cpu 9.4% of cores; ram 24 of 64 GB in use; gpu the BUSIEST card's 37%; disk
-        # max(12/500, 40/2000) against the reference ceilings.
+        # cpu 9.4% of cores; ram 24 of 64 GB in use; gpu the BUSIEST card's 37%. The disk's
+        # rates are PER STORAGE UNIT and DIRECTIONAL: the read wire pulses at that unit's
+        # reads (12/500) and the write wire at its writes (3/500) - both under the floor,
+        # so the trickle IS the floor - and the node glow at the busier of the two against
+        # the iops ceiling.
         assert p["rates"] == pytest.approx(
-            {"cpu": 0.094, "ram": 0.375, "gpu": 0.37, "disk": 0.024})
+            {"cpu": 0.094, "ram": 0.375, "gpu": 0.37,
+             "r:nvme0n1": 0.06, "w:nvme0n1": 0.06, "d:nvme0n1": 0.024})
         assert p["gpu_rate"] == pytest.approx(0.37)
+        # The wire table the browser runs on: one read/write PAIR per storage unit into
+        # RAM, then the memory bus and PCIe. Each pair's rate is that unit's own traffic.
+        assert p["disks"] == ["nvme0n1"]
+        assert [(e["a"], e["b"], e["rate"]) for e in p["edges"]] == [
+            ("u0", "ram", "r:nvme0n1"), ("ram", "u0", "w:nvme0n1"),
+            ("ram", "cpu", "cpu"), ("ram", "gpu", "gpu")]
+
+    def test_a_pair_carries_the_same_offset_and_runs_on_opposite_sides(self):
+        # The offset is applied along an edge's TRAVEL direction, so a reversed edge flips
+        # it: the same off on both wires of a pair lands them on OPPOSITE sides of the line
+        # between the cards. Opposite signs - the intuitive choice - stack the pair on one
+        # line, which is how a read ended up riding the write's wire. Each unit's magnitude
+        # grows, so two arrays give four wires that never read as two.
+        units = [{"name": "md0", "read_mbps": 0.0, "write_mbps": 0.0, "iops": 0.0},
+                 {"name": "md1", "read_mbps": 0.0, "write_mbps": 0.0, "iops": 0.0}]
+        edges = overview._machine_edges(units)
+        by_rate = {e["rate"]: e for e in edges}
+        assert by_rate["r:md0"]["off"] == by_rate["w:md0"]["off"] == -4
+        assert by_rate["r:md1"]["off"] == by_rate["w:md1"]["off"] == -8
+        # The bus and PCIe stay on the line itself.
+        assert by_rate["cpu"]["off"] == 0 and by_rate["gpu"]["off"] == 0
 
     def test_the_numbers_each_unit_says(self, monkeypatch):
         _wire(monkeypatch)
@@ -269,13 +316,16 @@ class TestMachinePayload:
         assert p["ram"]["sub"] == (
             '<span class="text-emerald-600 dark:text-emerald-400">read 3.0 MB/s</span>'
             ' · <span class="text-violet-600 dark:text-violet-400">write 0.4 MB/s</span>')
-        assert p["disk"]["num"] == "12.0 MB/s"
-        assert p["disk"]["sub"] == (
-            '<span class="text-emerald-600 dark:text-emerald-400">read</span> · '
-            '<span class="text-emerald-600 dark:text-emerald-400">12.0 MB/s</span> · '
-            '<span class="text-violet-600 dark:text-violet-400">write</span> · '
-            '<span class="text-violet-600 dark:text-violet-400">3.0 MB/s</span> · '
-            '40 iops · nvme0n1')
+        # One card per storage unit: the unit's name heads the card, its numbers are the
+        # coloured read/write words - no device suffix, because the name is already there.
+        assert p["disk"]["units"] == [{
+            "name": "nvme0n1",
+            "num": "12.0 MB/s",
+            "sub": ('<span class="text-emerald-600 dark:text-emerald-400">read</span> · '
+                    '<span class="text-emerald-600 dark:text-emerald-400">12.0 MB/s</span> · '
+                    '<span class="text-violet-600 dark:text-violet-400">write</span> · '
+                    '<span class="text-violet-600 dark:text-violet-400">3.0 MB/s</span> · '
+                    '40 iops')}]
 
     def test_the_arena_is_named_when_strata_pins_it(self, monkeypatch):
         _wire(monkeypatch)
@@ -298,11 +348,14 @@ class TestMachinePayload:
             "load1": 40.0, "load5": 30.0, "load15": 20.0, "cores": 16, "pct": 250.0, "ok": True})
         assert overview._machine_payload(LLM)["rates"]["cpu"] == 1.0
 
-    def test_the_disk_rate_saturates_at_its_reference_ceiling(self, monkeypatch):
+    def test_a_storage_units_rate_saturates_at_its_reference_ceiling(self, monkeypatch):
         _wire(monkeypatch)
         monkeypatch.setattr(hw, "disk_io_rates", lambda: {
-            "read_mbps": 900.0, "write_mbps": 0.0, "iops": 10.0, "device": "sdb"})
-        assert overview._machine_payload(LLM)["rates"]["disk"] == 1.0
+            "read_mbps": 900.0, "write_mbps": 0.0, "iops": 10.0, "device": "sdb",
+            "devices": ["sdb"],
+            "units": [{"name": "sdb", "read_mbps": 900.0, "write_mbps": 0.0, "iops": 10.0}]})
+        rates = overview._machine_payload(LLM)["rates"]
+        assert rates["r:sdb"] == 1.0 and rates["d:sdb"] == 1.0
 
     def test_the_gpu_node_carries_both_cards_with_thermals_and_chips(self, monkeypatch):
         _wire(monkeypatch)
@@ -327,15 +380,27 @@ class TestMachineEndpoints:
         r = web.get("/machine")
         assert r.status_code == 200
         assert "The machine" in r.text and "ml-glass" in r.text
-        for node in ("machine-node-cpu", "machine-node-ram",
-                     "machine-node-disk", "machine-node-gpu"):
+        for node in ("machine-node-cpu", "machine-node-ram", "machine-node-gpu"):
             assert f'id="{node}"' in r.text
+        # One card, one wire pair and one pair of midpoint labels PER STORAGE UNIT the box
+        # actually has - however many /proc/mounts says on whatever machine runs the tests.
+        d = web.get("/machine/data").json()
+        for i, u in enumerate(d["disk"]["units"]):
+            assert f'id="machine-node-u{i}"' in r.text
+            assert f'id="e-u{i}-ram"' in r.text and f'id="e-ram-u{i}"' in r.text
+            assert f'id="wl-u{i}-r"' in r.text and f'id="wl-u{i}-w"' in r.text
+            assert u["name"] in r.text
         assert "No GPU readings yet" in r.text      # the empty box's GPU node says so
 
     def test_machine_data_is_the_same_contract_as_json(self, web):
         d = web.get("/machine/data")
         assert d.status_code == 200
         payload = d.json()
-        assert set(payload) == {"cpu", "ram", "disk", "gpus", "gpu_rate", "rates"}
-        assert set(payload["rates"]) == {"cpu", "ram", "gpu", "disk"}
+        assert set(payload) == {"cpu", "ram", "disk", "gpus", "gpu_rate",
+                                "edges", "disks", "rates"}
+        # The wire pulses are the units' own: cpu, ram, gpu, plus r:/w:/d: per storage unit.
+        assert set(payload["rates"]) == (
+            {"cpu", "ram", "gpu"}
+            | {f"{k}:{u['name']}" for u in payload["disk"]["units"]
+               for k in ("r", "w", "d")})
         assert payload["gpus"] == []                # empty box: no cards, no chips
