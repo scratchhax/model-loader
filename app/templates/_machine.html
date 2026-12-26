@@ -9,8 +9,13 @@
   doing". Each storage unit's story is told by its OWN cable leaving that box into RAM - a
   read (in) and its writeback running side by side down ONE side of the bus, one array per
   side - so the fan of wires carries the per-unit detail while the box
-  stays a single card to place; RAM to CPU (the memory bus) and RAM to GPU (PCIe) close
-  the set. Energy pulses travel those paths, and each node's glow beats faster as its
+  stays a single card to place; NETWORK is the box's physical NICs wired into the CPU, rx in
+  and tx out; RAM to CPU (the memory bus) and RAM to GPU (PCIe) close the set. Only the storage
+  and network cables carry measured bytes - /proc/diskstats and the NIC counters are directional.
+  The memory-bus and PCIe wires pulse at the DESTINATION's busyness because nothing on this box
+  measures either link: there is no per-direction DRAM counter without perf uncore events, and
+  neither rocm-smi nor sysfs reports PCIe traffic (mem_busy_percent is the card's own VRAM
+  controller, which is why it sits on the GPU card rather than on its wire). Energy pulses travel those paths, and each node's glow beats faster as its
   utilisation rises - the storage box's at its BUSIEST array. The rates follow the data:
   each storage wire pair pulses at its own unit's directional traffic (/proc/diskstats is
   directional, so the wires are, and each cable names itself between its two wires - one word
@@ -22,7 +27,8 @@
 
   The colours are one vocabulary: a READ is green and a WRITE is purple, on the wires that
   carry them and in the words on the cards (the disk node's read/write, RAM's page-cache
-  read/write); the memory bus to CPU is amber, PCIe to GPU sky. A dot's colour and the
+  read/write); the memory bus to CPU is amber, and sky is the host's I/O fabric - PCIe to the
+  GPU and the NIC's cables into the CPU, which sit on that same fabric. A dot's colour and the
   label it describes are always the same colour.
 
   The units are MOVEABLE: grab one and drag, the wires follow (every path is recomputed
@@ -61,7 +67,7 @@
   <div class="flex items-baseline justify-between gap-3">
     <h2 class="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500 dark:text-slate-400">The machine</h2>
     <span class="hidden text-[10px] text-slate-400 dark:text-slate-500 md:inline"
-          title="Pulses travel each connection and the rate flowing into a unit is that unit's own utilisation: CPU load, RAM in use, GPU compute, and each disk's own read/write traffic. Drag a unit to rearrange the diagram; it stays where you put it.">
+          title="Pulses travel each connection at the rate flowing into that unit: CPU load, RAM in use, GPU compute, each disk's own read/write traffic, and each NIC's in/out share of its own link speed. Storage and network are measured bytes; the memory-bus and PCIe wires show the destination's busyness, the only thing /proc can answer there. Drag a unit to rearrange the diagram; it stays where you put it.">
       pulses into a unit at its own utilisation · drag a unit to rearrange</span>
   </div>
 
@@ -71,12 +77,21 @@
          the wiring; the script recomputes every path from the node centres on its first frame.
          Each wire is stroked in its own colour - the read wire green, the write wire purple,
          the memory bus amber, PCIe sky - so a wire says what it is even with no pulses on it. #}
-      {% for e in edges if e.rate.startswith("r:") %}
+      {% for e in edges if e.kind == "disk" and e.wl %}
       {# The first-paint fallback mirrors the real bundling: one cable per array, even arrays
-         above the centre line and odd below, every cable's read BEFORE its write. #}
+         above the centre line and odd below, every cable's read BEFORE its write. wl is what
+         picks one wire per cable - it rides the inbound one, so iterating cables this way keeps
+         the path ids one-per-cable instead of drawing every wire twice. #}
       {% set above = loop.index0 % 2 == 0 %}
       <path id="e-disk-r{{ loop.index0 }}" class="machine-edge" style="stroke: rgb(16 185 129 / .55);" d="M 10,{{ 42 if above else 56 }} L 34,{{ 42 if above else 56 }}"/>
       <path id="e-disk-w{{ loop.index0 }}" class="machine-edge" style="stroke: rgb(139 92 246 / .55);" d="M 34,{{ 48 if above else 62 }} L 10,{{ 48 if above else 62 }}"/>
+      {% endfor %}
+      {% for e in edges if e.kind == "net" and e.wl %}
+      {# Same bundling between the NIC and the CPU: rx inside tx, both sky - the PCIe fabric
+         the NIC sits on as much as the GPU does - left-to-right when the pair stacks. #}
+      {% set left = loop.index0 % 2 == 0 %}
+      <path id="e-net-rx{{ loop.index0 }}" class="machine-edge" style="stroke: rgb(14 165 233 / .5);" d="M {{ 44 if left else 56 }},76 L {{ 44 if left else 56 }},30"/>
+      <path id="e-net-tx{{ loop.index0 }}" class="machine-edge" style="stroke: rgb(14 165 233 / .5);" d="M {{ 48 if left else 60 }},76 L {{ 48 if left else 60 }},30"/>
       {% endfor %}
       <path id="e-ram-cpu"  class="machine-edge" style="stroke: rgb(245 158 11 / .5);" d="M 34,52 L 52,30"/>
       <path id="e-ram-gpu"  class="machine-edge" style="stroke: rgb(14 165 233 / .5);" d="M 34,52 L 80,58"/>
@@ -86,12 +101,17 @@
        with the unit's name: the pairing of wires and word is painted on the wires, not
        inferred from a card. One word per pair - "md0 r/w", the r green and the w purple like
        the lines they name - because two wordy pills cannot fit in the couple of dozen pixels
-       between one array's lanes. Topmost layer: the word must never hide under a card - or a
-       wire - it describes. #}
+       between one array's lanes. wl marks the wire that carries a cable's word - the inbound
+       one, rx on the NIC and read on an array - so each cable is painted once. Topmost layer:
+       the word must never hide under a card - or a wire - it describes. #}
     <div class="pointer-events-none absolute inset-0 z-30">
-      {% for e in edges if e.rate.startswith("r:") %}
+      {% for e in edges if e.kind == "disk" and e.wl %}
       <div id="wl-r{{ loop.index0 }}"
-           class="absolute -translate-x-1/2 -translate-y-1/2 rounded-full bg-slate-50/85 px-1.5 text-[9px] font-semibold whitespace-nowrap tabular-nums text-slate-600 dark:bg-slate-950/85 dark:text-slate-300">{{ e.rate[2:] }} <span class="text-emerald-600 dark:text-emerald-400">r</span>/<span class="text-violet-600 dark:text-violet-400">w</span></div>
+           class="absolute -translate-x-1/2 -translate-y-1/2 rounded-full bg-slate-50 px-1.5 text-[9px] font-semibold whitespace-nowrap tabular-nums text-slate-600 dark:bg-slate-950 dark:text-slate-300">{{ e.rate[2:] }} <span class="text-emerald-600 dark:text-emerald-400">r</span>/<span class="text-violet-600 dark:text-violet-400">w</span></div>
+      {% endfor %}
+      {% for e in edges if e.kind == "net" and e.wl %}
+      <div id="wl-nx{{ loop.index0 }}"
+           class="absolute -translate-x-1/2 -translate-y-1/2 rounded-full bg-slate-50 px-1.5 text-[9px] font-semibold whitespace-nowrap tabular-nums text-sky-700 dark:bg-slate-950 dark:text-sky-300">{{ e.rate[3:] }} <span class="text-sky-600 dark:text-sky-400">in</span>/<span class="text-sky-600 dark:text-sky-400">out</span></div>
       {% endfor %}
     </div>
 
@@ -150,6 +170,20 @@
       </div>
     </div>
 
+    {# ---- NETWORK: the box's physical NICs, wired into the CPU - packets are DMA'd in and
+         handed to the stack there. Containers' veth traffic stays out of it: double-counted on
+         the way through the bridge, and it never crosses this wire. ---- #}
+    <div class="machine-unit" id="machine-unit-net" style="left: 52%; top: 78%;">
+      <div id="machine-node-net" class="machine-card machine-beat w-56 max-w-[62vw] px-3 py-2"
+           style="--ml-node-glow: rgba(14,165,233,.4);">
+        <div class="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500 dark:text-slate-400">
+          {{ icon('network', 11) }} Network
+        </div>
+        <div id="machine-net-num" class="mt-0.5 font-mono text-lg font-semibold tabular-nums text-slate-900 dark:text-slate-100">{{ net.num }}</div>
+        <div id="machine-net-sub" class="line-clamp-2 h-[2.75em] text-[10px] leading-snug tabular-nums text-slate-500 dark:text-slate-400">{{ net.sub | safe }}</div>
+      </div>
+    </div>
+
     {# ---- GPU: both cards in the one node ---- #}
     <div class="machine-unit" id="machine-unit-gpu" style="left: 80%; top: 58%;">
       <div id="machine-node-gpu" class="machine-card machine-beat w-[20rem] max-w-[52vw] px-3 py-2"
@@ -181,6 +215,8 @@
                    style="width: {{ g.vram_pct }}%;"></div>
             </div>
             <span id="machine-gpu-{{ g.idx }}-vram" class="text-[10px] tabular-nums text-sky-600 dark:text-sky-400">{{ g.vram_txt }}</span>
+            <span id="machine-gpu-{{ g.idx }}-mem" title="How busy this card's own memory controller is - GPU to VRAM, not the PCIe path to host RAM"
+                  class="text-[10px] tabular-nums text-slate-400 dark:text-slate-500">{{ g.mem_txt }}</span>
           </div>
           <div id="machine-gpu-{{ g.idx }}-chips" class="mt-1.5 flex flex-wrap gap-1">{{ g.chips_html | safe }}</div>
         </div>
@@ -237,7 +273,7 @@
       // builds its edges from exactly the wires the markup drew, so the two can never
       // disagree about what exists or which rate feeds it.
       var MODEL = JSON.parse(document.getElementById("machine-edges").textContent);
-      var UNITS = ["disk", "ram", "cpu", "gpu"];
+      var UNITS = ["disk", "ram", "cpu", "gpu", "net"];
       var els = {};
       UNITS.forEach(function (k) { els[k] = document.getElementById("machine-unit-" + k); });
 
@@ -279,9 +315,12 @@
       });
 
       // ---- where the units sit ----
-      var STORE = "ml-machine-pos-v2";   // v1: arrangements from the resizing-box era, where
-                                         // saved tops were re-expressed against a fitted
-                                         // height; on a fixed box they crushed the cards.
+      var STORE = "ml-machine-pos-v3";   // v1 was the resizing-box era, whose saved tops were
+                                         // re-expressed against a fitted height and crushed the
+                                         // cards; v3 is for the fifth node - an arrangement
+                                         // hand-placed around four cards has no room in it for a
+                                         // fifth, so those sets start over rather than stacking
+                                         // themselves on top of the network card. 
       var saved = {};
       try { saved = JSON.parse(localStorage.getItem(STORE) || "{}") || {}; } catch (err) { saved = {}; }
       // Heal the store: the zero-height era wrote null tops into it, and a null makes
@@ -295,12 +334,15 @@
       var portrait = window.matchMedia("(orientation: portrait)");
       var LAYOUTS = {
         // Widescreen: a bus left to right - storage into RAM, then CPU and GPU hanging off
-        // it. The box is 18rem tall, so the two right-hand cards cannot stack: CPU rides
-        // the middle of the bus and GPU takes the far right, the only place it fits.
-        wide:  { disk: [10, 52], ram: [34, 52], cpu: [52, 30], gpu: [80, 58] },
+        // it. The box is 18rem tall, so the two right-hand cards cannot stack: CPU rides the
+        // bus - high, as far from NETWORK as the stage allows, because that cable's word has to
+        // fit in the run between them rather than on an edge - and GPU takes the far right, the
+        // only place it fits. NETWORK hangs under CPU, where its short vertical pair needs no
+        // lane across the bus.
+        wide:  { disk: [10, 52], ram: [34, 52], cpu: [52, 26], gpu: [80, 58], net: [52, 90] },
         // Portrait at any width: two columns zig-zagged, because cards side by side collide
         // on a tall screen. 27rem: left column storage+cpu, right column ram+gpu.
-        stack: { disk: [22, 11], ram: [55, 21], cpu: [28, 55], gpu: [68, 71] },
+        stack: { disk: [22, 9], ram: [55, 21], cpu: [24, 48], gpu: [72, 64], net: [28, 88] },
       };
       // The box is a FIXED size, so every position is clamped by the card's OWN extents: a
       // centre never comes closer than half a card to any edge, and the whole card stays
@@ -518,10 +560,13 @@
             rich("machine-ram-sub", d.ram && d.ram.sub);
             txt("machine-disk-num", d.disk && d.disk.num);
             rich("machine-disk-sub", d.disk && d.disk.sub);
+            txt("machine-net-num", d.net && d.net.num);
+            rich("machine-net-sub", d.net && d.net.sub);
             (d.gpus || []).forEach(function (g) {
               txt("machine-gpu-" + g.idx + "-num", g.num);
               txt("machine-gpu-" + g.idx + "-therm", g.therm_txt);
               txt("machine-gpu-" + g.idx + "-vram", g.vram_txt);
+              txt("machine-gpu-" + g.idx + "-mem", g.mem_txt || "");
               var bar = document.getElementById("machine-gpu-" + g.idx + "-barfill");
               if (bar) { bar.style.width = g.bar_pct + "%"; bar.style.background = g.bar_color; }
               var vb = document.getElementById("machine-gpu-" + g.idx + "-vbarfill");
@@ -533,6 +578,7 @@
             beat("machine-node-ram", rates.ram);
             beat("machine-node-gpu", d.gpu_rate || 0);
             beat("machine-node-disk", rates.disk);
+      beat("machine-node-net", rates.net || 0);
           })
           .catch(function () { /* a failed poll leaves the last numbers on screen */ });
       }

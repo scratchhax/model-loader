@@ -74,12 +74,14 @@ class TestMachine:
         # One path per connection, the dots live on their own layer, and both the movement
         # (requestAnimationFrame) and the numbers (a /machine/data poll) run off the stable
         # DOM - no HTMX swap ever restarts a pulse.
-        for edge in ("e-disk-r0", "e-disk-w0", "e-ram-cpu", "e-ram-gpu"):
+        for edge in ("e-disk-r0", "e-disk-w0",             # one storage array's cable pair
+                     "e-net-rx0", "e-net-tx0",             # one NIC's in/out pair into the CPU
+                     "e-ram-cpu", "e-ram-gpu"):
             assert f'id="{edge}"' in html
         assert 'id="machine-pulses"' in html
         assert "requestAnimationFrame" in html and 'fetch("/machine/data"' in html
-        for node in ("machine-node-cpu", "machine-node-ram",
-                     "machine-node-disk", "machine-node-gpu"):
+        for node in ("machine-node-cpu", "machine-node-ram", "machine-node-disk",
+                     "machine-node-gpu", "machine-node-net"):
             assert f'id="{node}"' in html
         assert "prefers-reduced-motion" in html
         # The pulse colours are the labels' colours: reads green, writes purple, the bus
@@ -105,6 +107,14 @@ class TestMachine:
         assert ('>nvme0n1 <span class="text-emerald-600 dark:text-emerald-400">r</span>/'
                 '<span class="text-violet-600 dark:text-violet-400">w</span></div>') in html
         assert "rates[e.rate]" in html and "e.wlEl.style.left" in html
+        # The fifth node and its cables are in the fragment, not just in the payload: the NIC's
+        # pair is sky like the PCIe fabric it sits on, it labels itself once between its wires,
+        # and the poll patches its numbers and beats its glow at rates.net.
+        assert 'id="machine-unit-net"' in html and 'id="wl-nx0"' in html
+        assert 'var UNITS = ["disk", "ram", "cpu", "gpu", "net"];' in html
+        assert 'rich("machine-net-sub", d.net && d.net.sub);' in html
+        assert 'beat("machine-node-net", rates.net' in html
+
         # The fan's perpendicular offsets are measured in PIXELS: the viewBox is
         # anisotropic - one unit is 1% of width AND 1% of height - so the old viewBox-unit
         # offsets were forty to eighty pixels sideways on a vertically stacked pair, flung
@@ -154,7 +164,7 @@ class TestMachine:
         for unit in ("machine-unit-disk", "machine-unit-ram",
                      "machine-unit-cpu", "machine-unit-gpu"):
             assert f'id="{unit}"' in html
-        assert "ml-machine-pos-v2" in html and "pointerdown" in html
+        assert "ml-machine-pos-v3" in html and "pointerdown" in html
         assert "getPointAtLength" in html and "drawEdges" in html
         # The dashboard lives on a widescreen AND on a portrait monitor: two default
         # layouts, picked by the same orientation query the stage height uses.
@@ -197,7 +207,10 @@ class TestMachine:
         # arena note comes and goes with the container. Every unit's sub line - CPU, RAM and
         # each storage card - reserves the same two lines, so a card's size never depends on
         # what its text happens to say - and with the stage fixed too, nothing breathes.
-        assert html.count("line-clamp-2 h-[2.75em]") == 3
+        # Five nodes; the ones whose sub line lists several devices (storage arrays,
+        # NICs) hold their box at a fixed height, so cards never resize as traffic
+        # names more of them.
+        assert html.count("line-clamp-2 h-[2.75em]") == 4
         # The thermals never wrap either: they are one line beside a truncating name.
         assert 'id="machine-gpu-0-therm"' in html and "whitespace-nowrap" in html
 

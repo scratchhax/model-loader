@@ -274,15 +274,22 @@ class TestMachinePayload:
         # reads (12/500) and the write wire at its writes (3/500) - both under the floor,
         # so the trickle IS the floor - and the node glow at the busier of the two against
         # the iops ceiling.
+        # The NIC wires pulse at their share of ITS OWN negotiated capacity (1 Gb/s =
+        # 125 MB/s), and unlike the storage wires they get no floor: a link with nothing on it
+        # is genuinely still, and its card says whether the cable is even in.
         assert p["rates"] == pytest.approx(
             {"cpu": 0.094, "ram": 0.375, "gpu": 0.37, "disk": 0.024,
-             "r:nvme0n1": 0.06, "w:nvme0n1": 0.06})
+             "r:nvme0n1": 0.06, "w:nvme0n1": 0.06,
+             "rx:enp9s0": 8.4 / 125.0, "tx:enp9s0": 1.25 / 125.0, "net": 8.4 / 125.0})
         assert p["gpu_rate"] == pytest.approx(0.37)
-        # The wire table the browser runs on: one read/write PAIR per storage unit out of
-        # the single storage box into RAM, then the memory bus and PCIe. Each pair's rate
-        # is that unit's own traffic; the box's glow is its busiest array's.
+        # The wire table the browser runs on: one read/write PAIR per storage unit out of the
+        # single storage box into RAM, one rx/tx PAIR per physical NIC into the CPU, then the
+        # memory bus and PCIe. Each pair's rate is that unit's own traffic; the glow is its
+        # busiest device's. kind says which fan a cable belongs to - the markup draws one loop
+        # per fan, so the two can never borrow each other's wires.
         assert [(e["id"], e["rate"]) for e in p["edges"]] == [
             ("e-disk-r0", "r:nvme0n1"), ("e-disk-w0", "w:nvme0n1"),
+            ("e-net-rx0", "rx:enp9s0"), ("e-net-tx0", "tx:enp9s0"),
             ("e-ram-cpu", "cpu"), ("e-ram-gpu", "gpu")]
 
     def test_each_unit_is_one_cable_that_scans_read_then_write(self):
@@ -337,6 +344,60 @@ class TestMachinePayload:
         # The bus and PCIe stay on the line itself.
         assert by_rate["cpu"]["off"] == 0 and by_rate["gpu"]["off"] == 0
 
+    def test_the_nic_cables_scan_in_then_out(self):
+        # The NIC is wired to the CPU with the same bundling as a storage array: rx (into the
+        # box) first in reading order, tx after it, one label between the two. kind tags which
+        # fan a cable belongs to so the markup can draw one loop per fan instead of guessing by
+        # rate prefix - "rx:" would otherwise borrow the storage loop's "r:".
+        nics = [{"name": "enp9s0", "rx_mbps": 3.0, "tx_mbps": 12.0, "drops_s": 0.0,
+                 "speed_mbps": 1000.0, "state": "up"},
+                {"name": "enp1s0", "rx_mbps": 0.0, "tx_mbps": 0.0, "drops_s": 0.0,
+                 "speed_mbps": 2500.0, "state": "up"}]
+        by_rate = {e["rate"]: e for e in overview._machine_edges([], nics)}
+        for nic in ("enp9s0", "enp1s0"):
+            rx, tx = by_rate[f"rx:{nic}"], by_rate[f"tx:{nic}"]
+            assert rx["kind"] == tx["kind"] == "net"
+            assert (rx["a"], rx["b"]) == ("net", "cpu")      # inbound: the NIC into the CPU
+            assert (tx["a"], tx["b"]) == ("cpu", "net")      # outbound: the stack back out
+            # in before out along the reading axis, and the word between its two wires.
+            assert rx["off"] < rx["loff"] < tx["off"]
+        # Both wires of a cable share the fabric colour; only the label says which is which.
+        assert by_rate["rx:enp9s0"]["color"] == by_rate["tx:enp9s0"]["color"] == "#38bdf8"
+        # One word per cable, and no word of its own for tx: the rule that keeps a storage
+        # array's pair to one name.
+        assert by_rate["rx:enp9s0"]["wl"] == "wl-nx0" and by_rate["tx:enp9s0"]["wl"] == ""
+
+    def test_the_nic_line_names_speed_always_and_drops_only_when_they_happen(self, monkeypatch):
+        # The negotiated speed is a fact about the cable, so it is printed even at rest - an idle
+        # wire and an unplugged one must not look alike. Dropped packets are traffic-shaped: a few
+        # every few seconds would print as "0 drop/s", which reads as a clean NIC, so that part of
+        # the line waits until a second actually has packets falling on the floor.
+        _wire(monkeypatch)
+
+        def nics(drops):
+            monkeypatch.setattr(overview.hw, "net_io_rates", lambda: {
+                "rx_mbps": 0.0, "tx_mbps": 0.0, "devices": ["enp9s0"],
+                "units": [{"name": "enp9s0", "rx_mbps": 0.0, "tx_mbps": 0.0, "drops_s": drops,
+                           "speed_mbps": 1000.0, "state": "up"}]})
+            return overview._machine_payload(LLM)["net"]["sub"]
+
+        import re
+        assert "1 Gb/s" in nics(0.0) and "drop" not in re.sub("<[^>]+>", "", nics(0.0))
+        assert "2434 drop/s" in re.sub("<[^>]+>", "", nics(2433.6))
+
+    def test_a_container_with_no_host_mount_says_so_and_wires_nothing(self, monkeypatch):
+        # Without the host's /sys this namespace sees only lo and the container's own eth0 veth,
+        # so there is no uplink to name. The node admits that rather than presenting the veth as
+        # if it were the machine's cable or inventing a rate - and no net wires are drawn at all.
+        _wire(monkeypatch)
+        monkeypatch.setattr(overview.hw, "net_io_rates", lambda: {
+            "rx_mbps": 0.0, "tx_mbps": 0.0, "devices": [], "units": []})
+        p = overview._machine_payload(LLM)
+        assert p["net"]["num"] == "idle"
+        assert p["net"]["sub"] == "host sysfs is not mounted"
+        assert [e for e in p["edges"] if e["kind"] == "net"] == []
+        assert p["rates"]["net"] == 0.0
+
     def test_the_numbers_each_unit_says(self, monkeypatch):
         _wire(monkeypatch)
         p = overview._machine_payload(LLM)
@@ -349,6 +410,16 @@ class TestMachinePayload:
         # The core grid rides the same payload: one busy percent per core, ready to light a
         # cell each - the template renders them on the heat ramp, the poll recolours them.
         assert p["cpu"]["cores"] == [4.0, 91.0, 0.0, 55.0]
+        # The network card names each NIC with its in/out, the speed it negotiated (so an idle
+        # wire and an unplugged one are distinguishable) and its drops; VRAM busy is said by the
+        # card whose driver reports it, in words that keep it clear of the PCIe path's claim.
+        assert p["net"]["num"] == "9.7 MB/s"
+        assert p["net"]["sub"] == (
+            '<span class="block" title="enp9s0: in / out MB/s, drops/s">'
+            '<span class="font-semibold text-slate-600 dark:text-slate-300">enp9s0</span> '
+            '<span class="text-sky-600 dark:text-sky-400">8.4</span>/'
+            '<span class="text-sky-700 dark:text-sky-300">1.2</span> MB/s · 1 Gb/s</span>')
+        assert p["gpus"][0]["mem_txt"] == "vram busy 34%"
         assert p["ram"]["num"] == "24.0/64 GB"
         assert p["ram"]["sub"] == (
             '<span class="text-emerald-600 dark:text-emerald-400">read 3.0 MB/s</span>'
@@ -436,10 +507,14 @@ class TestMachineEndpoints:
         d = web.get("/machine/data")
         assert d.status_code == 200
         payload = d.json()
-        assert set(payload) == {"cpu", "ram", "disk", "gpus", "gpu_rate", "edges", "rates"}
-        # The wire pulses are the units' own: cpu, ram, gpu, the storage box's glow, plus
-        # r:/w: per storage unit.
-        names = {e["rate"][2:] for e in payload["edges"] if e["rate"][:2] in ("r:", "w:")}
+        assert set(payload) == {"cpu", "ram", "disk", "net", "gpus", "gpu_rate", "edges",
+                                 "rates"}
+        # The wire pulses are the units' own: cpu, ram, gpu, the storage box's and network
+        # nodes' glows, plus r:/w: per storage unit and rx:/tx: per NIC.
+        names = {e["rate"][2:] for e in payload["edges"] if e["kind"] == "disk"}
+        nics = {e["rate"][3:] for e in payload["edges"] if e["kind"] == "net"}
         assert set(payload["rates"]) == (
-            {"cpu", "ram", "gpu", "disk"} | {f"{k}:{n}" for n in names for k in ("r", "w")})
+            {"cpu", "ram", "gpu", "disk", "net"}
+            | {f"{k}:{n}" for n in names for k in ("r", "w")}
+            | {f"{k}:{n}" for n in nics for k in ("rx", "tx")})
         assert payload["gpus"] == []                # empty box: no cards, no chips
