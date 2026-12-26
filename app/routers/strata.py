@@ -191,13 +191,20 @@ def strata_models_v1_redirect() -> RedirectResponse:
     return RedirectResponse("/engines/strata", status_code=308)
 
 
-async def _strata_results_response(request: Request, q: str = "") -> HTMLResponse:
+async def _strata_results_response(request: Request, q: str = "",
+                                   sort: str = "downloads", limit: int = 25) -> HTMLResponse:
     """HF search, with every repo classified against the engine's catalog.
 
-    Repos that match nothing are kept and shown as refused WITH THE REASON. Hiding them would
+    Repos that match nothing are kept and shown as refused WITH THE REASON - behind one
+    collapsed line, not as full rows (see _strata_results.html). Hiding them entirely would
     be worse: the common case is a Qwen3.8-Flash-Next repo in a quantization Strata cannot
     read, and a user who searched for it deserves to be told that rather than shown an empty
     page that looks like a broken search.
+
+    An empty query searches the one architecture the engine serves, because that is the only
+    search this filter can answer; `browsed` lets the page say so instead of looking like it
+    ignored the search box. `sort` and `limit` are the Search page's controls and apply here
+    too - they used to be silently ignored on this path.
     """
     st = await asyncio.to_thread(_strata_state)
     error: str | None = None
@@ -208,7 +215,8 @@ async def _strata_results_response(request: Request, q: str = "") -> HTMLRespons
                  "Start Strata from the overview and search again.")
     else:
         try:
-            found = await hf.search_models(q.strip() or "Qwen3.8-Flash-Next", limit=25)
+            found = await hf.search_models(q.strip() or "Qwen3.8-Flash-Next",
+                                           limit=limit, sort=sort)
 
             # Classifying a repo needs its FILE LIST, which is a second request per result, and
             # done one at a time that is the whole latency of this page: 25 repos x ~0.5 s was
@@ -246,7 +254,7 @@ async def _strata_results_response(request: Request, q: str = "") -> HTMLRespons
     return templates.TemplateResponse("_strata_results.html", {
         "request": request, "rows": rows, "error": error, "avatars": avatars,
         "installed": st["installed"], "free": st["free"], "slot_repo": st["slot_repo"],
-        "installed_repos": st["installed_repos"],
+        "installed_repos": st["installed_repos"], "browsed": not q.strip(),
     })
 
 

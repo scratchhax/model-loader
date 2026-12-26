@@ -27,7 +27,7 @@ async def search_results(request: Request, q: str = "", sort: str = "downloads",
     # why it is a chosen filter rather than something every search pays for: the llama path is
     # one Hub request, the Strata path is one per result.
     if engine == "strata":
-        return await _strata_results_response(request, q)
+        return await _strata_results_response(request, q, sort=sort, limit=limit)
 
     error: str | None = None
     results = []
