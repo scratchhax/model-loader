@@ -2,7 +2,7 @@
 
 Model Loader: FastAPI + HTMX + Alpine + Tailwind (all via CDN, no frontend build) web UI managing llama.cpp GGUF models and containers on one personal homelab box. Ships as a single Docker container (python:3.12-slim), deps pinned in `requirements.txt`. Single-user, no auth, LAN-only, mounts the Docker socket.
 
-**v2** (this branch/worktree): built to run BESIDE the live v1 container, not replace it in place. Maya, the Benchmark and the Prompts library are removed; the `/api/v1/*` JSON API stays stable for existing dashboards and scripts. The Reports page has landed: the Router tab keeps only its controls (defaults, pinning, auto-switch, recording) and every statistic lives at `/reports`. Planned next: one Search page with an engine filter, and an Engines umbrella (models.ini becomes llama's engine page, Strata management and Containers fold in).
+**v2** (this branch/worktree): built to run BESIDE the live v1 container, not replace it in place. Maya, the Benchmark and the Prompts library are removed; the `/api/v1/*` JSON API stays stable for existing dashboards and scripts. The Reports page has landed: the Router tab keeps only its controls (defaults, pinning, auto-switch, recording) and every statistic lives at `/reports`. Search is one page with an engine filter (any engine / llama.cpp / Strata) and the nav says Search. Planned next: an Engines umbrella (models.ini becomes llama's engine page, Strata management and Containers fold in).
 
 ## Commands
 

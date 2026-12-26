@@ -310,7 +310,7 @@ async def models_redownload(name: str = Form(...)) -> HTMLResponse:
     repo_id = info.get("repo_id") or ""
     parts = [(rel, rp) for rel, rp in (info.get("parts") or []) if rp]
     if not repo_id or "/" not in repo_id:
-        return _toast(False, f"no Hugging Face repo recorded for {name} — re-download it from Search HF")
+        return _toast(False, f"no Hugging Face repo recorded for {name} — re-download it from Search")
     if not parts:
         return _toast(False, f"could not work out which files in {repo_id} {name} came from; "
                              "run Check for updates first")

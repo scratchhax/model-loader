@@ -48,10 +48,13 @@ async def search_results(request: Request, q: str = "", sort: str = "downloads",
     # A HINT, never a verdict. Deciding properly needs the repo's file list, and doing that for
     # every result is exactly the cost this page refuses to pay by default - so the name is used
     # to say "worth a look" and the Strata filter remains the authority. Worded as a question in
-    # the UI for the same reason.
+    # the UI for the same reason. Only on the any-engine view: choosing llama.cpp means
+    # llama.cpp, and a chip pointing at the other engine is noise on a list its filter already
+    # decided.
     maybe_strata = {
         m.id for m in results
-        if strata_models.ARCH_MARKER in m.id.lower() and strata_models.GSQ_MARKER in m.id.lower()
+        if engine != "llama" and strata_models.ARCH_MARKER in m.id.lower()
+        and strata_models.GSQ_MARKER in m.id.lower()
     }
     return templates.TemplateResponse("_search_results.html", {
         "request": request, "results": results, "error": error, "avatars": avatars,

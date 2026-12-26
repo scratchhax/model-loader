@@ -19,11 +19,12 @@
 </p>
 {% endif %}
 
-{# Structure, classes and the expand affordance are Search HF's, deliberately. The two pages
-   search one Hub, so a repo should look and behave the same in both; the only thing that may
-   differ is what the expansion CONTAINS, because that is the only real difference between the
-   engines - llama picks a file, Strata picks a quant tier. Unlike Search HF this needs no
-   request to expand: the tiers were already classified when the row was built. #}
+{# Structure, classes and the expand affordance are the Search page's, deliberately. Both
+   engine views search one Hub, so a repo should look and behave the same in both; the only
+   thing that may differ is what the expansion CONTAINS, because that is the only real
+   difference between the engines - llama picks a file, Strata picks a quant tier. Unlike the
+   llama view this needs no request to expand: the tiers were already classified when the row
+   was built. #}
 <ul class="space-y-3">
   {% for row in rows %}
   {# Read from provenance, NOT from the matched tiers: an installed pack whose tier the current

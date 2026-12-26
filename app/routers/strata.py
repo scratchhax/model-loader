@@ -19,10 +19,10 @@ router = APIRouter()
 
 # ===================================================================== Strata models
 #
-# The Strata half of Search HF. It is a SEPARATE page rather than a filter on the llama search
-# because the two engines disagree about what a model is: llama takes any GGUF file, Strata
-# takes a complete shard set of one architecture in one quantization format and prepares an
-# expert pack from it. Mixing them into one result list would mean most rows carry a "not for
+# The Strata half of Search. Its results are a separate VIEW rather than rows mixed into the
+# llama list because the two engines disagree about what a model is: llama takes any GGUF file,
+# Strata takes a complete shard set of one architecture in one quantization format and prepares
+# an expert pack from it. Mixing them into one result list would mean most rows carry a "not for
 # this engine" badge, which is noise, not information.
 
 STRATA_CONTAINER = os.environ.get("STRATA_CONTAINER", "strata")
