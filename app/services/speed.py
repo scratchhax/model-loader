@@ -648,14 +648,14 @@ def _outside_slots(engine: str, r: dict) -> bool:
     the headline state comes from the engine.
     """
     return engine_registry.speaks_strata(engine) and bool(r.get("newest"))
-# Engines that publish Strata's /metrics document (live / requests / totals). Maya is a fork of
-# Strata's server and kept the format field for field, so both are read the one way; the log
-# scrapers stay for engines that only speak in log lines.
+# Engines that publish Strata's /metrics document (live / requests / totals). DeepSeek runs
+# Strata's own server, so it is read the one way; the log scrapers stay for engines that only
+# speak in log lines.
 _METRICS_ENGINES = frozenset(n for n, e in engine_registry.ENGINES.items() if e.strata_metrics)
 
 
 def _slots_strata(raw: list[dict], r: dict) -> list["SlotSpeed"]:
-    """Strata's (and Maya's) /slots mapped onto SlotSpeed, filling only what it actually reports.
+    """Strata's /slots mapped onto SlotSpeed, filling only what it actually reports.
 
     Its shape is its own and much smaller than llama's:
 
@@ -666,8 +666,8 @@ def _slots_strata(raw: list[dict], r: dict) -> list["SlotSpeed"]:
     measurement rendered as 0% cached is a claim, and a wrong one. The rates come from the log
     instead, which for a one-slot server describes that slot exactly.
 
-    Maya's slot is smaller still - {"id", "n_ctx", "is_processing"}, no n_prompt_tokens at all.
-    It runs one sequence at a time, so a busy slot IS the live request, and its size comes from
+    A slot document WITHOUT n_prompt_tokens (a smaller protocol variant) runs one sequence at
+    a time, so a busy slot IS the live request, and its size comes from
     /metrics instead: the prompt plus what has been generated so far. Only when the key is
     ABSENT; Strata always sends it and is read exactly as before.
     """

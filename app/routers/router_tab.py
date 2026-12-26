@@ -8,7 +8,7 @@ import time
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse
 
-from .. import api_compare, db, engine_controls, engine_registry, router_api
+from .. import api_compare, db, engine_controls, router_api
 from ..config import settings
 from ..web import templates, _form_note, _toast
 from . import strata as strata_router
@@ -168,10 +168,9 @@ def router_conversation(request: Request, conv: str) -> HTMLResponse:
 
 @router.get("/router", response_class=HTMLResponse)
 async def router_page(request: Request, range: str = "7d") -> HTMLResponse:
-    # Discovery is async; everything after it (docker listings, Maya's configs through docker's
-    # archive API, install configs on disk, the history queries) is blocking, so it runs in a
-    # thread. On the event loop it stalled every other request this process serves, the
-    # Overview's half-second poll included.
+    # Discovery is async; everything after it (docker listings, install configs on disk, the
+    # history queries) is blocking, so it runs in a thread. On the event loop it stalled every
+    # other request this process serves, the Overview's half-second poll included.
     since = _router_since(range)
     bs, by_model = await router_api._live_map()
     ctx = await asyncio.to_thread(_router_page_context, bs, range, since)
@@ -201,9 +200,6 @@ def _router_page_context(bs: list[dict], range: str, since: float) -> dict:
 def router_set_default(engine: str = Form(...), model: str = Form("")) -> HTMLResponse:
     if engine not in router_api.ENGINES:
         return _form_note(False, f"unknown engine {engine!r}")
-    if engine == "maya":
-        return _form_note(False, f"{engine_registry.get(engine).label} starts the model its compose "
-                                 "command names; it is not set here")
     db.set_setting(f"router.default.{engine}", model.strip())
     if engine == "strata" and model.strip():
         # For Strata the value is an INSTALL TAG, because that is the unit you can choose - the

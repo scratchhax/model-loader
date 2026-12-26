@@ -93,75 +93,6 @@ def init() -> None:
             -- JSON, rather than as columns for the flags that seemed interesting: what makes
             -- two runs different is discovered by diffing these, so a fixed column set would
             -- have to be extended every time it guessed wrong.
-            -- Benchmark results. Deliberately a dead end: nothing reads these back into a
-            -- configuration decision. They exist so a person can look at what their hardware
-            -- actually does, which is why every measurement is stored raw rather than reduced
-            -- to a score.
-            CREATE TABLE IF NOT EXISTS bench_run (
-                id          INTEGER PRIMARY KEY AUTOINCREMENT,
-                backend     TEXT NOT NULL,
-                status      TEXT NOT NULL,           -- running | done | cancelled | error
-                started_at  REAL NOT NULL,
-                finished_at REAL,
-                reps        INTEGER NOT NULL DEFAULT 1,
-                max_tokens  INTEGER NOT NULL DEFAULT 256,
-                note        TEXT NOT NULL DEFAULT ''
-            );
-            CREATE TABLE IF NOT EXISTS bench_variant (
-                id       INTEGER PRIMARY KEY AUTOINCREMENT,
-                run_id   INTEGER NOT NULL,
-                alias    TEXT NOT NULL,
-                argv_json TEXT NOT NULL DEFAULT '{}',
-                load_ms  REAL,
-                UNIQUE(run_id, alias)
-            );
-            CREATE TABLE IF NOT EXISTS bench_result (
-                id          INTEGER PRIMARY KEY AUTOINCREMENT,
-                variant_id  INTEGER NOT NULL,
-                prompt_name TEXT NOT NULL,
-                rep         INTEGER NOT NULL,
-                cold        INTEGER NOT NULL DEFAULT 0,
-                ttft_ms     REAL,
-                ttft_answer_ms REAL,
-                truncated   INTEGER NOT NULL DEFAULT 0,
-                total_ms    REAL,
-                prompt_n    INTEGER,
-                prompt_tps  REAL,
-                gen_n       INTEGER,
-                gen_tps     REAL,
-                draft_n     INTEGER,
-                draft_acc   REAL,
-                peak_vram_json TEXT NOT NULL DEFAULT '[]',
-                contended   INTEGER NOT NULL DEFAULT 0,
-                err         TEXT NOT NULL DEFAULT '',
-                -- The generated text itself. Timings alone cannot answer "is this model any
-                -- good at this", and a run that keeps only timings destroys the one artifact
-                -- that could ever be graded. Keeping it makes scoring an OFFLINE pass over
-                -- stored rows: a rubric can change and re-score history without spending GPU
-                -- time again. Reasoning is deliberately not kept - the answer is what gets
-                -- graded, and thinking would multiply row size for text no rubric reads.
-                response_text TEXT NOT NULL DEFAULT ''
-            );
-            CREATE INDEX IF NOT EXISTS bench_result_variant ON bench_result(variant_id);
-            -- Results from llama.cpp's own `llama bench`, which is the right tool for raw
-            -- prompt-processing and generation throughput: it warms up, repeats, reports a
-            -- standard deviation, and sweeps parameters natively. The whole JSON entry is kept
-            -- because it carries every setting the run used; the extracted columns exist only
-            -- so the common questions can be asked in SQL.
-            CREATE TABLE IF NOT EXISTS bench_sweep (
-                id           INTEGER PRIMARY KEY AUTOINCREMENT,
-                run_id       INTEGER NOT NULL,
-                alias        TEXT NOT NULL DEFAULT '',
-                model_type   TEXT NOT NULL DEFAULT '',
-                test         TEXT NOT NULL DEFAULT '',
-                n_prompt     INTEGER, n_gen INTEGER, n_depth INTEGER,
-                avg_ts       REAL,    stddev_ts REAL,
-                n_gpu_layers INTEGER, n_cpu_moe INTEGER, n_ubatch INTEGER,
-                type_k       TEXT,    type_v TEXT, flash_attn INTEGER,
-                split_mode   TEXT,
-                raw_json     TEXT NOT NULL DEFAULT '{}'
-            );
-            CREATE INDEX IF NOT EXISTS bench_sweep_run ON bench_sweep(run_id);
             CREATE TABLE IF NOT EXISTS server_config (
                 backend    TEXT NOT NULL,
                 instance   TEXT NOT NULL,
@@ -171,12 +102,6 @@ def init() -> None:
                 first_seen REAL NOT NULL DEFAULT 0,
                 PRIMARY KEY (backend, instance)
             );
-            CREATE TABLE IF NOT EXISTS prompts (
-                id          INTEGER PRIMARY KEY AUTOINCREMENT,
-                name        TEXT NOT NULL,
-                body        TEXT NOT NULL,
-                created_at  REAL NOT NULL
-            );
 
             -- What a model is good at, in your judgement. Deliberately manual: the public
             -- coding benchmarks are contaminated (their problems sit in nearly every model's
@@ -185,10 +110,11 @@ def init() -> None:
             -- an LLM judging an LLM. Reading four responses and rating them yourself is both
             -- cheaper and better evidence for how these models will do on YOUR prompts.
             --
-            -- run_id records which benchmark prompted the rating, so a badge can be traced
-            -- back to the output it was formed from rather than being an opinion from
-            -- nowhere. It is nullable and ON DELETE is not enforced: a badge outlives the
-            -- run that inspired it, and losing the run should not silently erase the verdict.
+            -- run_id records which benchmark run a rating was formed from. Legacy: the
+            -- benchmark pages are gone in v2, so new ratings carry none, and the column
+            -- stays so old badges keep their trace back to the output they came from.
+            -- Nullable, and ON DELETE is not enforced: losing the run never silently
+            -- erases the verdict.
             CREATE TABLE IF NOT EXISTS model_badge (
                 id         INTEGER PRIMARY KEY AUTOINCREMENT,
                 alias      TEXT NOT NULL,
@@ -219,11 +145,6 @@ def _add_missing_columns() -> None:
         "update_check": (
             ("hf_size", "INTEGER"),
             ("hf_path", "TEXT"),
-        ),
-        "bench_result": (
-            ("ttft_answer_ms", "REAL"),
-            ("truncated", "INTEGER NOT NULL DEFAULT 0"),
-            ("response_text", "TEXT NOT NULL DEFAULT ''"),
         ),
     }
     with _LOCK, _conn() as c:
@@ -327,34 +248,6 @@ def set_update_check(filename: str, repo_id: str, hf_last_modified: str | None, 
             "hf_path = excluded.hf_path, checked_at = excluded.checked_at",
             (filename, repo_id, hf_last_modified, hf_size, hf_path, checked_at),
         )
-
-
-def list_prompts() -> list[dict]:
-    with _LOCK, _conn() as c:
-        rows = c.execute("SELECT id, name, body, created_at FROM prompts ORDER BY name COLLATE NOCASE").fetchall()
-    return [dict(r) for r in rows]
-
-
-def add_prompt(name: str, body: str) -> int:
-    import time as _t
-    with _LOCK, _conn() as c:
-        cur = c.execute(
-            "INSERT INTO prompts(name, body, created_at) VALUES(?, ?, ?)",
-            (name, body, _t.time()),
-        )
-        return cur.lastrowid or 0
-
-
-def delete_prompt(pid: int) -> bool:
-    with _LOCK, _conn() as c:
-        cur = c.execute("DELETE FROM prompts WHERE id = ?", (pid,))
-        return cur.rowcount > 0
-
-
-def get_prompt(pid: int) -> dict | None:
-    with _LOCK, _conn() as c:
-        r = c.execute("SELECT id, name, body FROM prompts WHERE id = ?", (pid,)).fetchone()
-        return dict(r) if r else None
 
 
 def download_records() -> list[dict]:
@@ -516,173 +409,6 @@ def latest_server_config(backend: str) -> dict:
         argv = {}
     return {"instance": r["instance"], "alias": r["alias"] or "",
             "model_path": r["model_path"] or "", "argv": argv if isinstance(argv, dict) else {}}
-
-
-# ---------------------------------------------------------------- benchmark
-
-def bench_create_run(backend: str, reps: int, max_tokens: int, started_at: float) -> int:
-    with _LOCK, _conn() as c:
-        cur = c.execute(
-            "INSERT INTO bench_run(backend, status, started_at, reps, max_tokens) "
-            "VALUES(?, 'running', ?, ?, ?)", (backend, started_at, int(reps), int(max_tokens)))
-        return int(cur.lastrowid)
-
-
-def bench_finish_run(run_id: int, status: str, finished_at: float, note: str = "") -> None:
-    with _LOCK, _conn() as c:
-        c.execute("UPDATE bench_run SET status = ?, finished_at = ?, note = ? WHERE id = ?",
-                  (status, finished_at, note, int(run_id)))
-
-
-def bench_add_variant(run_id: int, alias: str, argv_json: str = "{}") -> int:
-    with _LOCK, _conn() as c:
-        cur = c.execute(
-            "INSERT OR IGNORE INTO bench_variant(run_id, alias, argv_json) VALUES(?, ?, ?)",
-            (int(run_id), alias, argv_json))
-        if cur.lastrowid:
-            return int(cur.lastrowid)
-        row = c.execute("SELECT id FROM bench_variant WHERE run_id = ? AND alias = ?",
-                        (int(run_id), alias)).fetchone()
-        return int(row["id"]) if row else 0
-
-
-def bench_set_load_ms(variant_id: int, load_ms: float | None) -> None:
-    with _LOCK, _conn() as c:
-        c.execute("UPDATE bench_variant SET load_ms = ? WHERE id = ?", (load_ms, int(variant_id)))
-
-
-def bench_add_result(variant_id: int, **kw) -> None:
-    cols = ("prompt_name", "rep", "cold", "ttft_ms", "ttft_answer_ms", "truncated",
-            "total_ms", "prompt_n", "prompt_tps",
-            "gen_n", "gen_tps", "draft_n", "draft_acc", "peak_vram_json", "contended", "err",
-            "response_text")
-    # Every NOT NULL column here that has a meaningful "nothing to say" value. A caller that
-    # omits one would otherwise abort the insert with a constraint error part-way through a
-    # long run, losing the whole row for the sake of a field with a perfectly good default.
-    # prompt_name and rep are deliberately absent: a result row that does not know which
-    # prompt or repetition it came from is not worth storing.
-    _empty = {"err": "", "response_text": "", "peak_vram_json": "[]",
-              "cold": 0, "contended": 0, "truncated": 0}
-    vals = [int(variant_id)] + [
-        _empty[k] if (kw.get(k) is None and k in _empty) else kw.get(k) for k in cols
-    ]
-    with _LOCK, _conn() as c:
-        c.execute("INSERT INTO bench_result(variant_id, " + ", ".join(cols) + ") "
-                  "VALUES(" + ", ".join("?" * (len(cols) + 1)) + ")", vals)
-
-
-def bench_runs(limit: int = 25) -> list[sqlite3.Row]:
-    with _LOCK, _conn() as c:
-        return list(c.execute(
-            "SELECT r.*, (SELECT COUNT(*) FROM bench_variant v WHERE v.run_id = r.id) AS n_variants, "
-            "       (SELECT COUNT(*) FROM bench_result x JOIN bench_variant v2 ON x.variant_id = v2.id "
-            "        WHERE v2.run_id = r.id) AS n_results "
-            "FROM bench_run r ORDER BY r.id DESC LIMIT ?", (int(limit),)).fetchall())
-
-
-def bench_run(run_id: int) -> sqlite3.Row | None:
-    with _LOCK, _conn() as c:
-        return c.execute("SELECT * FROM bench_run WHERE id = ?", (int(run_id),)).fetchone()
-
-
-def bench_variants(run_id: int) -> list[sqlite3.Row]:
-    with _LOCK, _conn() as c:
-        return list(c.execute("SELECT * FROM bench_variant WHERE run_id = ? ORDER BY id",
-                              (int(run_id),)).fetchall())
-
-
-def bench_results(run_id: int) -> list[sqlite3.Row]:
-    with _LOCK, _conn() as c:
-        return list(c.execute(
-            "SELECT x.*, v.alias FROM bench_result x JOIN bench_variant v ON x.variant_id = v.id "
-            "WHERE v.run_id = ? ORDER BY v.id, x.prompt_name, x.rep", (int(run_id),)).fetchall())
-
-
-def prompts_by_ids(ids: list[int]) -> list[sqlite3.Row]:
-    if not ids:
-        return []
-    qs = ",".join("?" * len(ids))
-    with _LOCK, _conn() as c:
-        return list(c.execute("SELECT * FROM prompts WHERE id IN (%s) ORDER BY name" % qs,
-                              [int(i) for i in ids]).fetchall())
-
-
-# Prompts the benchmark needs to be useful out of the box. Seeded once, guarded by a flag
-# rather than by "is the table empty", so someone who deletes them does not get them back on
-# the next restart. They are ordinary prompts afterwards - editable, deletable, and usable
-# from the Prompts page like any other.
-_BENCH_SEED_KEY = "bench_prompts_seeded"
-
-_SWA_BLURB = (
-    "Sliding-window attention limits each token's view to a fixed span of recent tokens "
-    "rather than the whole sequence. Layers alternate between local windows and full global "
-    "attention, so only the global layers carry a KV cache that grows with context length. "
-    "This keeps memory close to flat as context grows, at some cost to how far information "
-    "can travel in a single layer."
-)
-
-_BENCH_PROMPTS = (
-    ("Bench: creative writing",
-     "Write the opening three paragraphs of a short story about a lighthouse keeper who "
-     "discovers the light has been going out on its own. Establish the setting and their "
-     "state of mind. Do not summarise the plot; write the prose itself."),
-    ("Bench: coding",
-     "Write a Python function merge_intervals(intervals) that takes a list of (start, end) "
-     "tuples and returns them merged and sorted. Handle empty input and touching intervals. "
-     "Include a docstring and three test cases."),
-    ("Bench: reasoning",
-     "A train leaves station A at 14:05 travelling at 80 km/h. A second train leaves station "
-     "B, 300 km away, at 14:35 travelling toward A at 100 km/h. At what time do they meet, "
-     "and how far from station A? Show your working step by step."),
-    # Long input on purpose: prompt processing is a separate cost from generation, and only a
-    # prompt big enough to take real time makes the prompt tok/s column mean anything.
-    ("Bench: summarise long input",
-     "Summarise the following in exactly five bullet points."
-     + (chr(10) + chr(10)) + ((_SWA_BLURB + chr(10) + chr(10)) * 12)),
-)
-
-
-def seed_bench_prompts() -> int:
-    """Add the built-in benchmark prompts once. Returns how many were added."""
-    if get_setting(_BENCH_SEED_KEY, ""):
-        return 0
-    have = {p["name"] for p in list_prompts()}
-    added = 0
-    for name, body in _BENCH_PROMPTS:
-        if name not in have:
-            add_prompt(name, body)
-            added += 1
-    set_setting(_BENCH_SEED_KEY, "1")
-    return added
-
-
-def bench_add_sweep(run_id: int, alias: str, entry: dict) -> None:
-    """Store one `llama bench` result row, raw JSON included."""
-    import json as _json
-    npr = int(entry.get("n_prompt") or 0)
-    ngen = int(entry.get("n_gen") or 0)
-    ndep = int(entry.get("n_depth") or 0)
-    # Same label llama-bench prints, so a row here and a row in its own output are obviously
-    # the same measurement.
-    test = (f"pp{npr}" if npr else f"tg{ngen}") + (f" @ d{ndep}" if ndep else "")
-    with _LOCK, _conn() as c:
-        c.execute(
-            "INSERT INTO bench_sweep(run_id, alias, model_type, test, n_prompt, n_gen, n_depth, "
-            "avg_ts, stddev_ts, n_gpu_layers, n_cpu_moe, n_ubatch, type_k, type_v, flash_attn, "
-            "split_mode, raw_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (int(run_id), alias, str(entry.get("model_type") or ""), test, npr, ngen, ndep,
-             entry.get("avg_ts"), entry.get("stddev_ts"),
-             entry.get("n_gpu_layers"), entry.get("n_cpu_moe"), entry.get("n_ubatch"),
-             str(entry.get("type_k") or ""), str(entry.get("type_v") or ""),
-             entry.get("flash_attn"), str(entry.get("split_mode") or ""),
-             _json.dumps(entry, sort_keys=True)))
-
-
-def bench_sweeps(run_id: int) -> list[sqlite3.Row]:
-    with _LOCK, _conn() as c:
-        return list(c.execute(
-            "SELECT * FROM bench_sweep WHERE run_id = ? ORDER BY alias, n_depth, id",
-            (int(run_id),)).fetchall())
 
 
 # ---------------------------------------------------------------- badges

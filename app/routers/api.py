@@ -10,7 +10,7 @@ Two kinds of thing are left out on purpose:
     runs) and layout hints. Those are dropped; the numbers they were drawn from are in
     /api/v1/series as raw (timestamp, value) pairs, which is what another app can actually use.
   * Anything that is configuration rather than state, or could carry a secret: Open WebUI's
-    connection list, the prompt library's bodies, a download's URL and paths.
+    connection list, a download's URL and paths.
 
 GET only, so neither the read-only guard nor the same-site guard is in the way.
 """
@@ -28,11 +28,10 @@ from pathlib import Path
 
 from fastapi import APIRouter
 
-from .. import bench, db, energy, gpu_activity, hw, ini, router_api, services, updates
+from .. import db, energy, gpu_activity, hw, ini, router_api, services, updates
 from ..config import settings
 from ..downloader import manager
 from . import containers as containers_page
-from . import maya as maya_page
 from . import models as models_page
 from . import overview, power
 from . import router_tab
@@ -160,8 +159,8 @@ def index() -> dict:
         "/api/v1/status", "/api/v1/hero", "/api/v1/cards", "/api/v1/strip", "/api/v1/box",
         "/api/v1/series", "/api/v1/router?range=24h|7d|30d|90d|1y|all", "/api/v1/energy",
         "/api/v1/containers",
-        "/api/v1/downloads", "/api/v1/models", "/api/v1/benchmarks",
-        "/api/v1/benchmarks/{run_id}", "/api/v1/updates", "/api/v1/maya",
+        "/api/v1/downloads", "/api/v1/models",
+        "/api/v1/updates",
         "/api/v1/engines/switch"]}
 
 
@@ -340,32 +339,12 @@ async def models() -> dict:
     return jsonable(await asyncio.to_thread(build))
 
 
-@router.get("/benchmarks")
-def benchmarks(limit: int = 15) -> dict:
-    return jsonable({"job": bench.state(), "runs": db.bench_runs(limit=max(1, min(limit, 200)))})
-
-
-@router.get("/benchmarks/{run_id}")
-def benchmark_run(run_id: int) -> dict:
-    run = db.bench_run(run_id)
-    if run is None:
-        return {"run": None}
-    return jsonable({"run": run, "variants": db.bench_variants(run_id),
-                     "results": db.bench_results(run_id)})
-
-
 @router.get("/updates")
 def engine_updates() -> dict:
     """The engine-updates card: installed against latest, from the last check (no new check)."""
     state = updates.cached()
     return jsonable({"engines": state.get("engines") or [], "checked_at": state.get("checked_at"),
                      "checking": updates.in_progress()})
-
-
-@router.get("/maya")
-async def maya() -> dict:
-    state = await asyncio.to_thread(maya_page._maya_state)
-    return jsonable({k: v for k, v in state.items() if k not in ("tunables", "writable")})
 
 
 @router.get("/engines/switch")

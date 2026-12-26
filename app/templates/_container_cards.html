@@ -128,19 +128,6 @@
             hx-indicator="#test-ind-{{ b.name }}"
             x-data="{}"
             class="mt-2 space-y-2">
-        {% if prompts %}
-        <div class="flex items-center gap-2 text-xs">
-          <label class="text-slate-500 dark:text-slate-400">Load:</label>
-          <select @change="if($event.target.value){fetch('/prompts/'+$event.target.value+'/body').then(r=>r.text()).then(t=>$refs.pbox.value=t); $event.target.value=''}"
-                  class="rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1">
-            <option value="">— saved prompt —</option>
-            {% for p in prompts %}
-            <option value="{{ p.id }}">{{ p.name }}</option>
-            {% endfor %}
-          </select>
-          <a href="/prompts" class="text-slate-500 dark:text-slate-400 hover:underline">manage →</a>
-        </div>
-        {% endif %}
         <textarea x-ref="pbox" name="prompt" rows="2" required placeholder="e.g. Write a haiku about GPUs."
                   class="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1.5 text-sm"></textarea>
         <div class="flex items-center gap-2 flex-wrap">
@@ -149,9 +136,6 @@
                  class="w-24 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1 text-xs font-mono">
           {% from "_icons.html" import icon %}
           <button class="inline-flex items-center gap-1 rounded-md bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 px-3 py-1 text-xs font-medium shadow-card">{{ icon('send', 12) }} Send</button>
-          <button type="button"
-                  @click="const n=prompt('Save this prompt as:'); if(n){const fd=new FormData(); fd.append('name',n); fd.append('body',$refs.pbox.value); fetch('/prompts',{method:'POST',body:fd}).then(()=>location.reload())}"
-                  class="inline-flex items-center gap-1 rounded-md border border-slate-300 dark:border-slate-700 px-3 py-1 text-xs hover:bg-slate-50 dark:hover:bg-slate-800">{{ icon('save', 12) }} Save</button>
           <span id="test-ind-{{ b.name }}" class="htmx-indicator text-xs text-slate-500 dark:text-slate-400">generating…</span>
         </div>
       </form>

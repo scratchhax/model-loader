@@ -458,7 +458,7 @@ def _vendor_from_devices(attrs: dict | None) -> str:
 
 # The environment variables a backend reads its API key from. Strata 0.2 requires one on every
 # endpoint but /health (`strata launch --access lan`); upstream's image takes it as API_KEY, and
-# STRATA_API_KEY is the server's own name for it. llama.cpp and Maya set none, so for them
+# STRATA_API_KEY is the server's own name for it. llama.cpp sets none, so for them
 # auth_headers() is {} and their requests are exactly what they were.
 _KEY_ENV = ("API_KEY", "STRATA_API_KEY")
 

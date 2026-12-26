@@ -348,7 +348,7 @@ def _read_amd_power(container) -> dict[str, tuple[float, float]]:
 # The amdgpu driver publishes per-card telemetry in sysfs, world-readable from any container,
 # this one included, with no /dev/kfd and no ROCm. It is the first source because the rocm-smi
 # route needs a running GPU container that ships rocm-smi, and none does while Strata 0.2 holds
-# the cards (its image has no ROCm tools, and Maya's and llama's are stopped then).
+# the cards (its image has no ROCm tools, and the other engines' containers are stopped then).
 _SYSFS_DRM = "/sys/class/drm"
 
 # PCI device id -> name. The driver exposes no marketing name for these cards (product_name is
@@ -371,7 +371,8 @@ def _read_amd_sysfs(root: str = _SYSFS_DRM) -> GpuStats | None:
     number the cards in, and every per-card figure on the page is matched to theirs. The drm numbers
     do not follow it here: card0 is 0000:08:00.0 (behind the chipset, the slow link) and card2 is
     0000:03:00.0 (on the CPU's lanes); the engines call them card 1 and card 0, and Strata's own
-    PCIe probe (19.1 vs 6.6 GB/s) and Maya's (0.19 vs 1.07 ms an expert) agree on which is which.
+    PCIe probe (19.1 vs 6.6 GB/s) and the expert-load timings (0.19 vs 1.07 ms an expert) agree
+    on which is which.
     Displays and the iGPU (no mem_info_vram_total) are skipped.
     """
     import glob

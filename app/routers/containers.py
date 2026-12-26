@@ -70,7 +70,6 @@ async def containers_page(request: Request) -> HTMLResponse:
         ini_mtime = 0.0
     return templates.TemplateResponse("containers.html", {
         "request": request, "backends": backends, "stats": _stats_by_name(), "perf": _perf_by_name(),
-        "prompts": db.list_prompts(),
         "openwebui": await asyncio.to_thread(services.openwebui_state),
         # Raw model ids a backend reports — what OpenWebUI's model_ids whitelist matches on.
         # Every llama backend serves the same models.ini, so the section names are the list.

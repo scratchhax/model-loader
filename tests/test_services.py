@@ -524,12 +524,12 @@ class TestFitChips:
         assert "host_ram_gb" not in c
         assert c["ratio_pct"] == round(151 / self.VRAM * 100)
         assert "qwen4exp" in c["note"] and "glm5-next" in c["note"]
-        # Maya is named as the family's engine, never as somewhere this file will run.
-        assert "Maya is the engine for the GLM family" in c["note"]
-        assert "not this file" in c["note"]
+        # Maya named the GLM family's engine until v2 removed it; the note explains the
+        # architecture mismatch and nothing else.
+        assert "Maya" not in c["note"]
         assert "note" not in self._chip(chips, "llama-9700x2")
 
-    def test_unknown_arch_moe_gets_no_maya_hint(self, monkeypatch):
+    def test_unknown_arch_moe_gets_no_family_hint(self, monkeypatch):
         sc = self._stub(monkeypatch)
         other = {"arch": "deepseek2", "model": {"expert_count": 256}}
         c = self._chip(sc.vram_fit_chips(int(78.1 * 1024 ** 3), other), "strata")

@@ -53,11 +53,13 @@ class TestSettingsFormsStay:
         assert "recording on" in r.text and "turn off" in r.text
 
 
-# ------------------------------------------------------------------ item 3: Maya's default is not set here
+# ------------------------------------------------------------------ item 3: an unknown engine's default is refused
 
-def test_maya_default_is_refused_and_not_stored(web):
+def test_unknown_engine_default_is_refused_and_not_stored(web):
+    # "maya" was a real engine until v2 removed it; posting its default now lands on the
+    # unknown-engine refusal instead of a stored no-op.
     r = web.post("/router/default", data={"engine": "maya", "model": "glm-5.3-flash"})
-    assert "Failed" in r.text and "compose" in r.text
+    assert "Failed" in r.text and "unknown engine" in r.text
     assert ra.default_for("maya") == ""
 
 
@@ -134,7 +136,7 @@ class TestStartingBackends:
     def test_autoswitch_waits_for_it(self, monkeypatch, tmp_path):
         monkeypatch.setattr(db, "_DB_PATH", tmp_path / "r.db")
         db.init()
-        db.set_setting("router.autoswitch.maya", "1")
+        db.set_setting("router.autoswitch.deepseek", "1")
         now = time.time()
         s = {"name": "strata", "engine": "strata", "ready": False, "running": True,
              "started_at": _iso(now - 20), "models": []}
@@ -147,7 +149,7 @@ class TestStartingBackends:
         monkeypatch.setattr(ra, "_live_map", lm)
         monkeypatch.setattr(ra, "switch_state", idle)
         monkeypatch.setattr(ra, "_last_switch_at", lambda: 0.0)
-        ok, why = run(ra.may_autoswitch("maya"))
+        ok, why = run(ra.may_autoswitch("deepseek"))
         assert not ok and "strata is starting up outside Model Loader" in why
 
 

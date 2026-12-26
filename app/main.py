@@ -12,7 +12,6 @@ from . import router_api
 from .config import settings
 from .routers import api as api_router
 from .routers import badges as badges_router
-from .routers import benchmark as benchmark_router
 from .routers import config as config_router
 from .routers import containers as containers_router
 from .routers import downloads as downloads_router
@@ -20,12 +19,10 @@ from .routers import models as models_router
 from .routers import overview as overview_router
 from .routers import palette as palette_router
 from .routers import power as power_router
-from .routers import prompts as prompts_router
 from .routers import router_tab as router_tab_router
 from .routers import search as search_router
 from .routers import settings as settings_router
 from .routers import strata as strata_router
-from .routers import maya as maya_router
 from .routers import updates as updates_router
 
 app = FastAPI(title="Model Loader")
@@ -121,7 +118,6 @@ def _startup() -> None:
     # worked in the two-process dev container and nowhere else.
     router_api._init_db()
     router_api._init_rollup()
-    db.seed_bench_prompts()
     # Downloads a deploy or restart interrupted; a single-stream temp resumes where it stopped.
     downloads_router.manager.resume_pending()
     hw.start_sampler()
@@ -198,24 +194,9 @@ app.include_router(config_router.router)
 app.include_router(containers_router.router)
 
 
-# ---------- Maya ----------
-
-app.include_router(maya_router.router)
-
-
 # ---------- Engine updates ----------
 
 app.include_router(updates_router.router)
-
-
-# ---------- Prompt library ----------
-
-app.include_router(prompts_router.router)
-
-
-# ---------------------------------------------------------------- benchmark
-
-app.include_router(benchmark_router.router)
 
 
 app.include_router(badges_router.router)

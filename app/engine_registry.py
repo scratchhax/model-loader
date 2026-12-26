@@ -59,22 +59,12 @@ ENGINES: dict[str, Engine] = {e.name: e for e in (
         single_model=False, ready_path="/v1/models", ready_timeout_s=420.0,
         updates={"repo": "ggml-org/llama.cpp", "kind": "release", "image": "ghcr.io/ggml-org/llama.cpp"},
         runbook="docker compose pull <service>, then recreate it"),
-    # A start from a cold page cache takes ~5 min (Maya warms 43 + 46 GB of expert tiers before
-    # its port opens), so 420 s would call a healthy start slow. Maya is a fork of Strata's
-    # server and kept its /metrics document field for field.
-    Engine(
-        name="maya", label="Maya", color=("fuchsia", "217,70,239"),
-        single_model=True, ready_path="/health", ready_timeout_s=900.0,
-        strata_metrics=True, ready_status="ok",
-        updates={"repo": "mw00/project-maya", "kind": "tags", "image": "ai-lab/maya",
-                 "live_tag": "rocm7", "container": "maya"},
-        runbook="~/ai-lab/maya/UPGRADING.md"),
     # DeepSeek-V4.1-Flash on Strata 0.2.7's own DeepSeek engine (strata-dsv41), in a container
     # of its own. Not the "strata" engine with another model: 0.2.3 and later hand an undeclared
     # tool call back as text, which breaks Open WebUI's tool search, so the Qwen install stays on
     # 0.2.1 and this one runs the newer image beside it. Exclusive like the others; a load reads
-    # ~150 GB of experts into the cards and RAM, so it gets Maya's long timeout (upstream measured
-    # ~1 min on four R9700s; the router's narration, _NARRATE_MAX_S, has to outlast it).
+    # ~150 GB of experts into the cards and RAM, so a cold start gets a long timeout (upstream
+    # measured ~1 min on four R9700s; the router's narration, _NARRATE_MAX_S, has to outlast it).
     Engine(
         name="deepseek", label="DeepSeek", color=("teal", "20,184,166"),
         single_model=True, ready_path="/health", ready_timeout_s=900.0,
@@ -103,8 +93,9 @@ def serving(engine: str, status_code: int, body) -> bool:
     A 200 means different things per engine. llama's /v1/models only answers once its router is
     up (its /health says 503 "Loading model" meanwhile). Strata's /v1/models answers 200 with the
     model listed "unloaded" while it starts or sits parked, so it is asked /health, whose
-    {"loaded": true} settles it. Maya's /health says "ok" only once the model is in; "updating"
-    and "reloading" are up but not taking requests.
+    {"loaded": true} settles it. An engine carrying a ready_status answers its status
+    word instead: only "ok" means the model is in; "updating" and "reloading" are up but
+    not taking requests.
     """
     if status_code != 200:
         return False

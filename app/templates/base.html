@@ -136,7 +136,7 @@
   <header class="sticky top-0 z-30 border-b border-slate-200/70 dark:border-slate-800/80 bg-white/80 dark:bg-slate-900/80 backdrop-blur">
     {% from "_icons.html" import icon %}
     {# The header and <main> share one centred container, so the logo lines up with the page's
-       left edge at every width. 100rem because the logo, twelve tabs and the controls need about
+       left edge at every width. 100rem because the logo, the tab row and the controls need about
        1580px: at the old max-w-6xl (1152) the tabs could not fit on any screen, and a full-width
        header fixed that but sat left-justified over a centred body on a wide monitor. #}
     <div class="mx-auto max-w-[100rem] px-4 sm:px-6 h-14 flex items-center justify-between gap-3 sm:gap-6">
@@ -145,6 +145,9 @@
           {{ icon('layers-3', 14) }}
         </span>
         <span class="hidden sm:inline">Model Loader</span>
+        {# v2 marker: the whole point of this build is to run BESIDE the v1 container without
+           confusing the two, so the header says which one you are looking at. #}
+        <span class="hidden sm:inline rounded-full border border-slate-200 dark:border-slate-700 px-1.5 py-px text-[10px] font-medium leading-4 text-slate-500 dark:text-slate-400">v2</span>
       </a>
       {# Every tab stays one click away at any width: the tabs that fit show in the row, and the
          rest move into a More menu, re-measured whenever the header changes size (the script
@@ -159,13 +162,10 @@
         ('/models', 'models', 'Models', 'layers-3'),
         ('/search', 'search', 'Search HF', 'search'),
         ('/strata/models', 'strata', 'Strata', 'cpu'),
-        ('/maya', 'maya', 'Maya', 'sparkles'),
         ('/router', 'router', 'Router', 'zap'),
         ('/downloads', 'downloads', 'Downloads', 'download'),
         ('/config', 'config', 'models.ini', 'file-cog'),
         ('/containers', 'containers', 'Containers', 'server'),
-        ('/prompts', 'prompts', 'Prompts', 'message-square-quote'),
-        ('/benchmark', 'benchmark', 'Benchmark', 'gauge'),
         ('/settings', 'settings', 'Settings', 'settings'),
       ] %}
       <nav id="main-nav" aria-label="Main" class="flex-1 min-w-0 flex items-center gap-0.5 text-sm">
@@ -279,12 +279,6 @@
       layout();
     })();
   </script>
-  {# A benchmark run makes the whole box behave strangely - models evicted mid-conversation,
-     requests stalling - and it keeps running server-side after the tab that started it is
-     closed. Saying so on every page is the difference between "the machine is broken" and
-     "something I started is still going". Polls only while a run is active. #}
-  <div id="bench-banner" hx-get="/benchmark/banner" hx-trigger="load, every 5s" hx-swap="outerHTML"></div>
-
   <main class="mx-auto max-w-[100rem] px-4 sm:px-6 py-8">
     {% block content %}{% endblock %}
   </main>

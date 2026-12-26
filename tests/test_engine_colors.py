@@ -12,7 +12,7 @@ STATE_COLOURS = {"emerald", "sky", "amber", "red", "slate"}     # the card alrea
 def test_every_engine_has_its_own_colour_and_none_is_a_state_colour():
     names = [n for n, _ in ENGINE_COLORS.values()]
     assert len(set(names)) == len(names) and not (set(names) & STATE_COLOURS)
-    assert {"strata", "llama", "maya"} <= set(ENGINE_COLORS)
+    assert {"strata", "llama", "deepseek"} <= set(ENGINE_COLORS)
 
 
 def test_lookup():
@@ -39,8 +39,8 @@ def test_backend_name_wears_the_active_engines_shade():
     # The card itself no longer washes in the engine's colour: it glows the way the GPU panels
     # above it do. The engine's shade stays on the backend name, where it still says who holds
     # the cards.
-    html = _render(hero_model="glm-5.3-flash", hero_backend="maya", hero_engine="maya")
-    assert "rgba(217,70,239, 0.85)" in html and "rgba(217,70,239, 0.16)" not in html
+    html = _render(hero_model="deepseek-v4.1-flash", hero_backend="strata-dsv41", hero_engine="deepseek")
+    assert "rgba(20,184,166, 0.85)" in html
 
 
 def test_no_model_no_tint():

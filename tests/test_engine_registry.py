@@ -9,27 +9,29 @@ from app.services import engines, speed
 
 
 def test_order_and_default_unchanged():
-    assert reg.NAMES == ("strata", "llama", "maya", "deepseek") == ra.ENGINES
+    assert reg.NAMES == ("strata", "llama", "deepseek") == ra.ENGINES
 
 
 def test_derived_constants_match_what_they_were():
-    assert ra.SINGLE_MODEL == {"strata", "maya", "deepseek"}
-    assert speed._METRICS_ENGINES == {"strata", "maya", "deepseek"}
-    assert engines.READY_TIMEOUT_S["maya"] == 900.0
+    assert ra.SINGLE_MODEL == {"strata", "deepseek"}
+    assert speed._METRICS_ENGINES == {"strata", "deepseek"}
+    assert engines.READY_TIMEOUT_S["deepseek"] == 900.0
     assert engines.READY_TIMEOUT_S.get("llama", engines._READY_TIMEOUT_DEFAULT_S) == 420.0
+    assert engines.READY_TIMEOUT_S.get("strata", engines._READY_TIMEOUT_DEFAULT_S) == 420.0
     assert ENGINE_COLORS["strata"] == ("indigo", "99,102,241")
-    assert [e["engine"] for e in updates.ENGINES] == ["strata", "maya", "llama"]
+    assert [e["engine"] for e in updates.ENGINES] == ["strata", "llama"]
     assert updates.ENGINES[0]["runbook"] == "~/ai-lab/strata/UPGRADING.md"
 
 
 def test_serving_is_one_rule():
     assert reg.serving("strata", 200, {"loaded": True})
     assert not reg.serving("strata", 200, {"loaded": False})          # parked or starting
-    assert reg.serving("maya", 200, {"status": "ok"})
-    assert not reg.serving("maya", 200, {"status": "reloading"})
     assert reg.serving("llama", 200, None)
     assert not reg.serving("llama", 503, None)                         # "Loading model"
     assert not reg.serving("strata", 200, "not json")
+    # No engine carries a ready_status since v2 dropped Maya; the rule stays for the next one.
+    assert reg.speaks_strata("strata")
+    assert not reg.serving("deepseek", 200, {"status": "reloading"})
 
 
 def test_get_is_forgiving():
@@ -41,10 +43,10 @@ class TestDeepSeek:
     """DeepSeek-V4.1-Flash runs on Strata 0.2.7's server in its own container: the Strata wire
     protocol, none of the Qwen install's machinery (2026-10-29)."""
 
-    def test_it_speaks_strata_and_maya_does_not(self):
+    def test_it_speaks_strata_and_llama_does_not(self):
         assert reg.STRATA_PROTOCOL == ("strata", "deepseek")
         assert reg.speaks_strata("deepseek") and reg.speaks_strata(" Strata ")
-        assert not reg.speaks_strata("maya") and not reg.speaks_strata("llama")
+        assert not reg.speaks_strata("llama")
         assert not reg.speaks_strata(None)
 
     def test_it_is_serving_on_strata_s_rule(self):
@@ -65,4 +67,4 @@ class TestDeepSeek:
 
     def test_the_lone_request_rule_applies(self):
         assert speed._outside_slots("deepseek", {"newest": {"id": 1}})
-        assert not speed._outside_slots("maya", {"newest": {"id": 1}})
+        assert not speed._outside_slots("llama", {"newest": {"id": 1}})

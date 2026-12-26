@@ -2,6 +2,8 @@
 
 Model Loader: FastAPI + HTMX + Alpine + Tailwind (all via CDN, no frontend build) web UI managing llama.cpp GGUF models and containers on one personal homelab box. Ships as a single Docker container (python:3.12-slim), deps pinned in `requirements.txt`. Single-user, no auth, LAN-only, mounts the Docker socket.
 
+**v2** (this branch/worktree): built to run BESIDE the live v1 container, not replace it in place. Maya, the Benchmark and the Prompts library are removed; the `/api/v1/*` JSON API stays stable for existing dashboards and scripts. Planned next: one Search page with an engine filter, an Engines umbrella (models.ini becomes llama's engine page, Strata management and Containers fold in), and a Reports page consolidating the Router's statistics.
+
 ## Commands
 
 - Tests: `python3 -m pytest` from the repo root (single file: `python3 -m pytest tests/test_ini.py`). Dev-only deps in `requirements-dev.txt` (`pip install -r requirements-dev.txt`); pytest is deliberately NOT in `requirements.txt` — the shipped image stays lean and the Dockerfile only copies `app/`.
@@ -13,11 +15,11 @@ Model Loader: FastAPI + HTMX + Alpine + Tailwind (all via CDN, no frontend build
 
 ## Architecture
 
-- Routes live in `app/routers/` — one module per nav section (overview, power, models, settings, search, downloads, config, containers, prompts, benchmark, strata, maya, updates, router_tab) plus `badges` and `palette`, each an `APIRouter` included by `app/main.py`. `main.py` (~210 lines) keeps only app-level plumbing: the factory, the read-only and same-site middleware, startup, and the includes. The per-engine routing row is `app/engine_controls.py` + `_engine_row.html`. Shared response plumbing is `app/web.py` (templates + `_toast`/`_QUEUED_CHIP`/`_blocked_chip`, and `_form_note` for settings forms, which target a `.form-note` inside themselves rather than replacing themselves); shared placement math is `app/fit.py`. `app/services/` is a package (docker SDK seam, backend probing, engine switching, OpenWebUI reconciler, speed math) whose `__init__` re-exports the whole surface — call sites keep spelling `services.foo`; module state lives in exactly one submodule. `autoconfig.py` (VRAM fit math) is the other large module. Docs' file trees lag behind `app/` — trust the directory.
+- Routes live in `app/routers/` — one module per nav section (overview, power, models, settings, search, downloads, config, containers, strata, updates, router_tab) plus `badges` and `palette`, each an `APIRouter` included by `app/main.py`. `main.py` (~210 lines) keeps only app-level plumbing: the factory, the read-only and same-site middleware, startup, and the includes. The per-engine routing row is `app/engine_controls.py` + `_engine_row.html`. Shared response plumbing is `app/web.py` (templates + `_toast`/`_QUEUED_CHIP`/`_blocked_chip`, and `_form_note` for settings forms, which target a `.form-note` inside themselves rather than replacing themselves); shared placement math is `app/fit.py`. `app/services/` is a package (docker SDK seam, backend probing, engine switching, OpenWebUI reconciler, speed math) whose `__init__` re-exports the whole surface — call sites keep spelling `services.foo`; module state lives in exactly one submodule. `autoconfig.py` (VRAM fit math) is the other large module. Docs' file trees lag behind `app/` — trust the directory.
 - Templates: underscore prefix = HTMX partial fragment; pages extend `base.html`. Polling pages use `hx-trigger="every 2s"` partial swaps.
 - sqlite schema is inline in `db.init()` — new tables/columns go there.
 - `hw.py` sampler is a plain daemon thread over the sync docker SDK; this is deliberate, don't asyncio-ify it (see `docs/ARCHITECTURE.md`).
-- `ini.py` writes `models.ini` atomically (`os.replace`) with 10 rolling `.bak` copies. Benchmarks never write to it.
+- `ini.py` writes `models.ini` atomically (`os.replace`) with 10 rolling `.bak` copies.
 
 ## Gotchas
 

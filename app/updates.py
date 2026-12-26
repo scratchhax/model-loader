@@ -7,11 +7,9 @@ runbooks), and an app that swapped engines by itself is how this box would lose 
 
 What "running here" means differs per engine, so it is read the way each one can tell it:
 
-  * Maya is built locally, one image per release, tagged `rocm7-v<version>`, with `rocm7`
-    pointing at the live one; the version is the tag sharing `rocm7`'s image id. Strata runs
-    upstream's published image, whose tag names its version. When either is serving, its own
-    report wins (Strata's /metrics engine.version, Maya's /health version), because that is what
-    is actually loaded.
+  * Strata (and the DeepSeek engine beside it) run published images whose tag names their
+    version. When one is serving, its own report (Strata's /metrics engine.version) wins,
+    because that is what is actually loaded.
   * llama.cpp is a pulled image. The meaningful question is "would a pull change it", so each
     local llama image's digest is compared with the registry's for the same tag, and the build it
     runs (llama's /props build_info, bNNNNN) against the newest release.

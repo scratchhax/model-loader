@@ -410,7 +410,7 @@ def vram_fit_chips(size_bytes: int, summary: dict | None = None) -> list[dict]:
     downloaded it (2026-11-12). Such a model gets the llama.cpp verdict on every backend, and
     the Strata chip carries a `note` saying why it is not streaming.
     """
-    from .. import hw, maya, strata_models
+    from .. import hw, strata_models
     gb = size_bytes / (1024 ** 3)
     moe = bool(((summary or {}).get("model") or {}).get("expert_count"))
     arch = ((summary or {}).get("arch") or "").strip().lower()
@@ -460,9 +460,6 @@ def vram_fit_chips(size_bytes: int, summary: dict | None = None) -> list[dict]:
             # why it does not rather than leave a bare oom next to the Strata name.
             note = (f"Strata runs only {strata_models.GGUF_ARCH} (Qwen3.8-Flash-Next) and cannot "
                     f"load this architecture ({arch or 'unknown'}), so it does not stream it.")
-            if arch == maya.GLM_GGUF_ARCH:
-                note += (" Maya is the engine for the GLM family, but it runs packs its own setup "
-                         "builds, not this file, and a GLM pack this size may not fit in RAM.")
             chip["note"] = note
         if verdict == "streams":
             # The honest denominator for a streaming verdict is the combined pool the

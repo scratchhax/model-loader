@@ -5,7 +5,7 @@ engines are mutually exclusive, so switching from llama.cpp to Strata changes ev
 once, and switching which pack Strata runs changes it again. Anything that saved a model name
 (an Open WebUI workspace model, an IDE config) would break on every switch.
 
-SO THE ALIAS IS THE ENGINE NAME. `strata`, `llama` and `maya` are always valid and always mean
+SO THE ALIAS IS THE ENGINE NAME. `strata` and `llama` are always valid and always mean
 "whatever that engine currently has", which is the thing that does not change. The real IDs are
 still advertised and still work, so naming a specific model when you mean one costs nothing.
 
@@ -218,9 +218,7 @@ async def _ready(client: httpx.AsyncClient, b: dict) -> bool:
     "unloaded" - a 200 there can mean "up and serving nothing", which is exactly the state a
     cold start and a parked server both pass through. /health carries the one bool that settles
     it. On llama it is whether /v1/models answered at all, since that router only opens the port
-    once it is ready to take requests and picks the model per request anyway. On Maya it is
-    /health saying "ok": its port only opens once the model is in, and the other two statuses it
-    can report ("updating", "reloading") are both "up but not taking requests".
+    once it is ready to take requests and picks the model per request anyway.
 
     Without this a request arriving during a Strata start was routed INTO the closed port and
     came back 502 "All connection attempts failed", which reads as a broken engine rather than
@@ -514,7 +512,7 @@ async def _resolve_live(asked: str) -> tuple[dict, str]:
                                  f"(available: {', '.join(b['name'] for b in live)})")
             live = match
         b = live[0]
-        # Strata and Maya serve exactly one model and ignore the name they are given, so
+        # The single-model engines (Strata, DeepSeek) ignore the name they are given, so
         # whatever is loaded IS the answer. llama's router picks by name, so a default has to
         # be chosen.
         if b["engine"] in SINGLE_MODEL:
@@ -593,9 +591,10 @@ async def list_models() -> dict:
     An alias is listed while its engine has a CONTAINER, running or not. Listing only running
     ones made the dropdown the opposite of a switch: the engines take turns on the cards, so the
     one you would pick to switch TO is exactly the one that is stopped, and it was missing. Strata
-    hid this by soft-parking (its container keeps running); Maya has no park, so a stopped Maya
-    would never have appeared. Picking a stopped engine's alias is answered by resolve(): it
-    switches when that engine's auto-switch is on, and says why it did not when it is off.
+    hid this by soft-parking (its container keeps running), and the listing rule covers engines
+    without a park too, so a stopped engine's alias still appears. Picking a stopped engine's
+    alias is answered by resolve(): it switches when that engine's auto-switch is on, and says
+    why it did not when it is off.
     """
     bs, _ = await _live_map()
     present = {b["engine"] for b in _backends(include_stopped=True)}
@@ -674,7 +673,7 @@ def _block_text(block: dict) -> str:
 
 # A turn's `reasoning_content` is passed through. Whether a model sees its earlier thinking is
 # the engine's own option, not the router's: llama.cpp's per-section `reasoning-preserve` (in the
-# models.ini editor), and Strata's and Maya's chat templates, which keep it by default (GLM's
+# models.ini editor), and Strata's chat templates, which keep it by default (GLM's
 # `clear_thinking` defaults to false) and take `chat_template_kwargs` per request, so a client
 # such as Open WebUI can set it per model. Stripping it here was a workaround for one llama
 # template that crashed on replayed reasoning, applied to every engine; it took GLM's own thinking
@@ -1033,8 +1032,9 @@ async def _forward_stream(out: dict, backend: dict, model: str, path: str, shape
 _UI_BASE = "http://127.0.0.1:8090"
 
 # The UI process allows each engine its own time to answer after `docker start` (the longest is
-# Maya's 900 s, see services.engines.READY_TIMEOUT_S), so waiting longer than that here would
-# only report on a switch that has already given up, and less would abandon one still loading.
+# DeepSeek's 900 s cold load, see services.engines.READY_TIMEOUT_S), so waiting longer than that
+# here would only report on a switch that has already given up, and less would abandon one
+# still loading.
 _NARRATE_MAX_S = 960.0
 
 
@@ -1200,7 +1200,7 @@ async def may_autoswitch(target: str) -> tuple[bool, str]:
                        f"Try again when it is idle.")
 
     # A start this app did not make (docker restart, a compose recreate) is invisible to the
-    # switch state and the in-flight count, and switching under it is how a Maya pick once
+    # switch state and the in-flight count, and switching under it is how an engine pick once
     # collided with a hand-started Strata: both came up for the same cards.
     bs, _ = await _live_map()
     coming = [b["name"] for b in starting_backends(bs) if b["engine"] != target]

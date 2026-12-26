@@ -121,8 +121,8 @@ def test_series_carries_each_slots_history(web, monkeypatch):  # noqa: F811
 @pytest.mark.parametrize("path", [
     "/api/v1", "/api/v1/status", "/api/v1/hero", "/api/v1/cards", "/api/v1/strip",
     "/api/v1/box", "/api/v1/series", "/api/v1/router", "/api/v1/router?range=all",
-    "/api/v1/containers", "/api/v1/downloads", "/api/v1/models", "/api/v1/benchmarks",
-    "/api/v1/benchmarks/1", "/api/v1/updates", "/api/v1/maya", "/api/v1/engines/switch",
+    "/api/v1/containers", "/api/v1/downloads", "/api/v1/models",
+    "/api/v1/updates", "/api/v1/engines/switch",
 ])
 def test_every_endpoint_answers_json_on_an_empty_box(web, path):  # noqa: F811
     r = web.get(path)

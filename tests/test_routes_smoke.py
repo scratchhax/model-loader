@@ -32,7 +32,7 @@ def web(tmp_path, monkeypatch):
 
     Docker is stubbed at from_env (the one seam every module shares), the hw sampler thread is
     switched off, and the three HF network calls the search pages make are stubbed to canned
-    answers. Startup still runs for real: db.init, router tables, prompt seeds.
+    answers. Startup still runs for real: db.init, router tables.
     """
     models = tmp_path / "models"
     models.mkdir()
@@ -76,8 +76,6 @@ PAGES = [
     ("/downloads", "Downloads"),
     ("/config", "models.ini"),
     ("/containers", ">Containers</h1>"),
-    ("/prompts", "Prompt library"),
-    ("/benchmark", "Model Loader"),
 ]
 
 
@@ -106,6 +104,18 @@ def test_palette_json(web):
 
 def test_classic_dashboard_is_gone(web):
     assert web.get("/classic").status_code == 404
+
+
+@pytest.mark.parametrize("url", ["/maya", "/benchmark", "/prompts"])
+def test_v2_removals_are_gone(web, url):
+    # Maya, the benchmark and the prompt library were removed in v2; their URLs 404 rather
+    # than redirect, because nothing they pointed at still exists.
+    assert web.get(url).status_code == 404
+
+
+def test_header_shows_the_v2_marker(web):
+    # v2 runs beside the live v1 container, so the header says which instance you are on.
+    assert ">v2</span>" in web.get("/").text
 
 
 def test_model_detail_unknown_file_is_404(web):
@@ -142,13 +152,6 @@ def test_autoconfig_panel_without_gguf(web):
     ini.upsert_section("voice", {"model": "/models/voice/x.gguf"}, "")
     r = web.get("/config/section/voice/autoconfig")
     assert r.status_code == 200 and "No GGUF found" in r.text
-
-
-def test_prompts_body_roundtrip_and_404(web):
-    pid = db.add_prompt("smoke", "say hi")
-    r = web.get(f"/prompts/{pid}/body")
-    assert r.status_code == 200 and r.text == "say hi"
-    assert web.get("/prompts/999999/body").status_code == 404
 
 
 def test_container_subroutes_degrade_without_docker(web):

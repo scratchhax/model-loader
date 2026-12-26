@@ -79,8 +79,8 @@ def _vram_held_gb(exclude: set[str]) -> float:
         return 0.0
 
 
-# How long each engine gets to answer after `docker start` (engine_registry; Maya's is the long
-# one). router_api._NARRATE_MAX_S is sized past the longest.
+# How long each engine gets to answer after `docker start` (engine_registry; DeepSeek's is the
+# long one). router_api._NARRATE_MAX_S is sized past the longest.
 READY_TIMEOUT_S = {n: e.ready_timeout_s for n, e in engine_registry.ENGINES.items()}
 _READY_TIMEOUT_DEFAULT_S = engine_registry.DEFAULT_READY_TIMEOUT_S
 
