@@ -74,12 +74,12 @@ class TestMachine:
         # One path per connection, the dots live on their own layer, and both the movement
         # (requestAnimationFrame) and the numbers (a /machine/data poll) run off the stable
         # DOM - no HTMX swap ever restarts a pulse.
-        for edge in ("e-u0-ram", "e-ram-u0", "e-ram-cpu", "e-ram-gpu"):
+        for edge in ("e-disk-r0", "e-disk-w0", "e-ram-cpu", "e-ram-gpu"):
             assert f'id="{edge}"' in html
         assert 'id="machine-pulses"' in html
         assert "requestAnimationFrame" in html and 'fetch("/machine/data"' in html
         for node in ("machine-node-cpu", "machine-node-ram",
-                     "machine-node-u0", "machine-node-gpu"):
+                     "machine-node-disk", "machine-node-gpu"):
             assert f'id="{node}"' in html
         assert "prefers-reduced-motion" in html
         # The pulse colours are the labels' colours: reads green, writes purple, the bus
@@ -89,17 +89,32 @@ class TestMachine:
         # has two green reads and two purple writes, never one pooled pair.
         assert '"rate": "r:nvme0n1"' in html and '"rate": "w:nvme0n1"' in html
         assert '"rate": "cpu"' in html and '"rate": "gpu"' in html
+        # The wire table is an OBJECT with an edges key: the script reads MODEL.edges, and
+        # a bare list here once threw "undefined (reading 'map')" and left every wire on
+        # its markup default.
+        spec = json.loads(re.search(r'id="machine-edges">(.*?)</script>', html, re.S).group(1))
+        assert set(spec) == {"edges"}
+        assert [e["id"] for e in spec["edges"][:2]] == ["e-disk-r0", "e-disk-w0"]
         # And the wires say it themselves: each is stroked in its own colour even with no
         # pulses on it, and each pair labels itself at its midpoint in the same colours and
         # with its unit's name - the pairing of a wire and a word is painted on the wire,
         # not inferred from a card.
         assert "stroke: rgb(16 185 129" in html and "stroke: rgb(139 92 246" in html
-        assert 'id="wl-u0-r"' in html and 'id="wl-u0-w"' in html
+        assert 'id="wl-r0"' in html and 'id="wl-w0"' in html
         assert "nvme0n1 · read" in html and "nvme0n1 · write" in html
         assert "rates[e.rate]" in html and "e.wlEl.style.left" in html
+        # Each pair's label sits at its own point along its wire, not the shared midpoint:
+        # four parallel wires between the same two cards would stack four pills on one pixel.
+        assert "e.len * (e.lp == null ? 0.5 : e.lp)" in html
+        # The wires and the dots ride ABOVE the cards (z-10 / z-20): a connection that
+        # passes under a third card must not vanish - beneath the cards, the md1-to-RAM
+        # wire on a portrait screen was swallowed by the CPU card and the pair read as two
+        # stubs and a floating word.
+        assert 'pointer-events-none absolute inset-0 z-10 h-full w-full' in html
+        assert 'id="machine-pulses" class="pointer-events-none absolute inset-0 z-20"' in html
         # The poll patches the coloured sub lines as MARKUP - their words are spans - so a
         # textContent write would leave the tags showing as text on every poll.
-        assert 'rich("machine-u' in html                       # per-unit subs, by index
+        assert 'rich("machine-disk-sub", d.disk && d.disk.sub)' in html
         assert 'rich("machine-ram-sub", d.ram && d.ram.sub)' in html
         assert 'rich("machine-cpu-sub", d.cpu && d.cpu.sub)' in html
 
@@ -108,7 +123,7 @@ class TestMachine:
         # Every unit is a grabbable wrapper, the arrangement survives a reload, and the paths
         # are recomputed from the node centres each frame - a dragged card takes its wires
         # with it instead of leaving them pointing at where it used to be.
-        for unit in ("machine-unit-u0", "machine-unit-ram",
+        for unit in ("machine-unit-disk", "machine-unit-ram",
                      "machine-unit-cpu", "machine-unit-gpu"):
             assert f'id="{unit}"' in html
         assert "ml-machine-pos-v2" in html and "pointerdown" in html

@@ -275,15 +275,15 @@ class TestMachinePayload:
         # so the trickle IS the floor - and the node glow at the busier of the two against
         # the iops ceiling.
         assert p["rates"] == pytest.approx(
-            {"cpu": 0.094, "ram": 0.375, "gpu": 0.37,
-             "r:nvme0n1": 0.06, "w:nvme0n1": 0.06, "d:nvme0n1": 0.024})
+            {"cpu": 0.094, "ram": 0.375, "gpu": 0.37, "disk": 0.024,
+             "r:nvme0n1": 0.06, "w:nvme0n1": 0.06})
         assert p["gpu_rate"] == pytest.approx(0.37)
-        # The wire table the browser runs on: one read/write PAIR per storage unit into
-        # RAM, then the memory bus and PCIe. Each pair's rate is that unit's own traffic.
-        assert p["disks"] == ["nvme0n1"]
-        assert [(e["a"], e["b"], e["rate"]) for e in p["edges"]] == [
-            ("u0", "ram", "r:nvme0n1"), ("ram", "u0", "w:nvme0n1"),
-            ("ram", "cpu", "cpu"), ("ram", "gpu", "gpu")]
+        # The wire table the browser runs on: one read/write PAIR per storage unit out of
+        # the single storage box into RAM, then the memory bus and PCIe. Each pair's rate
+        # is that unit's own traffic; the box's glow is its busiest array's.
+        assert [(e["id"], e["rate"]) for e in p["edges"]] == [
+            ("e-disk-r0", "r:nvme0n1"), ("e-disk-w0", "w:nvme0n1"),
+            ("e-ram-cpu", "cpu"), ("e-ram-gpu", "gpu")]
 
     def test_a_pair_carries_the_same_offset_and_runs_on_opposite_sides(self):
         # The offset is applied along an edge's TRAVEL direction, so a reversed edge flips
@@ -297,6 +297,11 @@ class TestMachinePayload:
         by_rate = {e["rate"]: e for e in edges}
         assert by_rate["r:md0"]["off"] == by_rate["w:md0"]["off"] == -4
         assert by_rate["r:md1"]["off"] == by_rate["w:md1"]["off"] == -8
+        assert [e["id"] for e in edges[:4]] == ["e-disk-r0", "e-disk-w0",
+                                                "e-disk-r1", "e-disk-w1"]
+        # And each pair's label sits at its own point along its wire: four parallel wires
+        # between the same two cards would stack four pills on one pixel at a midpoint.
+        assert by_rate["r:md0"]["lp"] == 0.35 and by_rate["r:md1"]["lp"] == 0.65
         # The bus and PCIe stay on the line itself.
         assert by_rate["cpu"]["off"] == 0 and by_rate["gpu"]["off"] == 0
 
@@ -316,16 +321,16 @@ class TestMachinePayload:
         assert p["ram"]["sub"] == (
             '<span class="text-emerald-600 dark:text-emerald-400">read 3.0 MB/s</span>'
             ' · <span class="text-violet-600 dark:text-violet-400">write 0.4 MB/s</span>')
-        # One card per storage unit: the unit's name heads the card, its numbers are the
-        # coloured read/write words - no device suffix, because the name is already there.
-        assert p["disk"]["units"] == [{
-            "name": "nvme0n1",
-            "num": "12.0 MB/s",
-            "sub": ('<span class="text-emerald-600 dark:text-emerald-400">read</span> · '
-                    '<span class="text-emerald-600 dark:text-emerald-400">12.0 MB/s</span> · '
-                    '<span class="text-violet-600 dark:text-violet-400">write</span> · '
-                    '<span class="text-violet-600 dark:text-violet-400">3.0 MB/s</span> · '
-                    '40 iops')}]
+        # ONE storage box for the whole box: the headline is its total reads, and the sub
+        # line lists every array - name, read green over write purple, iops after - because
+        # a pooled headline alone would hide which array is working.
+        assert p["disk"]["num"] == "12.0 MB/s"
+        assert p["disk"]["sub"] == (
+            '<span class="block" title="nvme0n1: read / write MB/s, iops">'
+            '<span class="font-semibold text-slate-600 dark:text-slate-300">nvme0n1</span> '
+            '<span class="text-emerald-600 dark:text-emerald-400">12.0</span>/'
+            '<span class="text-violet-600 dark:text-violet-400">3.0</span> MB/s'
+            ' · 40 iops</span>')
 
     def test_the_arena_is_named_when_strata_pins_it(self, monkeypatch):
         _wire(monkeypatch)
@@ -355,7 +360,7 @@ class TestMachinePayload:
             "devices": ["sdb"],
             "units": [{"name": "sdb", "read_mbps": 900.0, "write_mbps": 0.0, "iops": 10.0}]})
         rates = overview._machine_payload(LLM)["rates"]
-        assert rates["r:sdb"] == 1.0 and rates["d:sdb"] == 1.0
+        assert rates["r:sdb"] == 1.0 and rates["disk"] == 1.0
 
     def test_the_gpu_node_carries_both_cards_with_thermals_and_chips(self, monkeypatch):
         _wire(monkeypatch)
@@ -380,27 +385,28 @@ class TestMachineEndpoints:
         r = web.get("/machine")
         assert r.status_code == 200
         assert "The machine" in r.text and "ml-glass" in r.text
-        for node in ("machine-node-cpu", "machine-node-ram", "machine-node-gpu"):
+        for node in ("machine-node-cpu", "machine-node-ram",
+                     "machine-node-disk", "machine-node-gpu"):
             assert f'id="{node}"' in r.text
-        # One card, one wire pair and one pair of midpoint labels PER STORAGE UNIT the box
-        # actually has - however many /proc/mounts says on whatever machine runs the tests.
+        # One wire pair and one pair of labels PER STORAGE UNIT the box actually has, all
+        # leaving the single storage box - however many /proc/mounts says on whatever
+        # machine runs the tests.
         d = web.get("/machine/data").json()
-        for i, u in enumerate(d["disk"]["units"]):
-            assert f'id="machine-node-u{i}"' in r.text
-            assert f'id="e-u{i}-ram"' in r.text and f'id="e-ram-u{i}"' in r.text
-            assert f'id="wl-u{i}-r"' in r.text and f'id="wl-u{i}-w"' in r.text
-            assert u["name"] in r.text
+        pairs = [e for e in d["edges"] if e["rate"][:2] in ("r:", "w:")]
+        for i in range(len(pairs) // 2):
+            assert f'id="e-disk-r{i}"' in r.text and f'id="e-disk-w{i}"' in r.text
+            assert f'id="wl-r{i}"' in r.text and f'id="wl-w{i}"' in r.text
+        assert "Storage" in r.text
         assert "No GPU readings yet" in r.text      # the empty box's GPU node says so
 
     def test_machine_data_is_the_same_contract_as_json(self, web):
         d = web.get("/machine/data")
         assert d.status_code == 200
         payload = d.json()
-        assert set(payload) == {"cpu", "ram", "disk", "gpus", "gpu_rate",
-                                "edges", "disks", "rates"}
-        # The wire pulses are the units' own: cpu, ram, gpu, plus r:/w:/d: per storage unit.
+        assert set(payload) == {"cpu", "ram", "disk", "gpus", "gpu_rate", "edges", "rates"}
+        # The wire pulses are the units' own: cpu, ram, gpu, the storage box's glow, plus
+        # r:/w: per storage unit.
+        names = {e["rate"][2:] for e in payload["edges"] if e["rate"][:2] in ("r:", "w:")}
         assert set(payload["rates"]) == (
-            {"cpu", "ram", "gpu"}
-            | {f"{k}:{u['name']}" for u in payload["disk"]["units"]
-               for k in ("r", "w", "d")})
+            {"cpu", "ram", "gpu", "disk"} | {f"{k}:{n}" for n in names for k in ("r", "w")})
         assert payload["gpus"] == []                # empty box: no cards, no chips

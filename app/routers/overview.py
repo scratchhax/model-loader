@@ -746,22 +746,22 @@ def _machine_payload(llm: dict[str, dict], strip: dict | None = None) -> dict:
                          f' · <span class="{_WT}">write {mem["write_mbps"]:.1f} MB/s</span>'
                          + (f" · {arena:.0f} GB pinned by strata" if arena else ""))
                         if ram_total else "meminfo is not answering")},
-        # One card per storage unit: the box's arrays are its storage, and each speaks for
-        # itself with its own wire pair to RAM - a pooled total would hide which array is
-        # working. Same coloured vocabulary: read green, write purple.
-        "disk": {"units": [
-            {"name": u["name"],
-             "num": f"{u['read_mbps']:.1f} MB/s",
-             "sub": (f'<span class="{_RD}">read</span> · '
-                     f'<span class="{_RD}">{u["read_mbps"]:.1f} MB/s</span>'
-                     f' · <span class="{_WT}">write</span> · '
-                     f'<span class="{_WT}">{u["write_mbps"]:.1f} MB/s</span>'
-                     f' · {u["iops"]:.0f} iops')}
-            for u in disk.get("units") or []]},
+        # ONE storage box for the whole box: the arrays are the machine's storage, and the
+        # per-unit story is told by the wire pairs leaving it - every mounted unit gets its
+        # OWN read/write pair into RAM (edges below), so the box stays a single card and
+        # its sub line lists every array's traffic: name, read green over write purple,
+        # iops. A headline number alone would hide which array is working.
+        "disk": {"num": f"{disk['read_mbps']:.1f} MB/s",
+                 "sub": "".join(
+                     f'<span class="block" title="{u["name"]}: read / write MB/s, iops">'
+                     f'<span class="font-semibold text-slate-600 dark:text-slate-300">{u["name"]}</span> '
+                     f'<span class="{_RD}">{u["read_mbps"]:.1f}</span>/'
+                     f'<span class="{_WT}">{u["write_mbps"]:.1f}</span> MB/s'
+                     f' · {u["iops"]:.0f} iops</span>'
+                     for u in disk.get("units") or []) or "no mounted disks"},
         "gpus": gpus,
         "gpu_rate": gpu_rate,
         "edges": _machine_edges(disk.get("units") or []),
-        "disks": [u["name"] for u in disk.get("units") or []],
         "rates": _machine_rates(cpu_pct, ram_used, ram_total, gpu_rate,
                                 disk.get("units") or []),
     }
@@ -769,47 +769,53 @@ def _machine_payload(llm: dict[str, dict], strip: dict | None = None) -> dict:
 
 def _machine_edges(units: list[dict]) -> list[dict]:
     """The wire table the browser's pulse loop runs on: one read/write PAIR per storage
-    unit into RAM, each labelled with its unit, plus the memory bus and PCIe.
+    unit out of the single storage box into RAM, plus the memory bus and PCIe.
 
     Both wires of a pair carry the SAME perpendicular offset, and that is the trick: the
     offset is applied along the edge's travel direction, so a reversed edge flips it -
     same off, opposite sides. Opposite signs would stack the pair on one line, which is
-    how a read ended up riding the write's wire. Each unit's magnitude grows, so a box
-    with two arrays has four wires that never read as two."""
+    how a read ended up riding the write's wire. Each pair's magnitude grows, so a box
+    with two arrays has a four-wire fan that never collapses, and each pair's label sits
+    at its own point along its wire (lp) so four labels never stack on one pixel."""
     edges = []
     for i, u in enumerate(units):
-        edges.append({"a": f"u{i}", "b": "ram", "off": -(4 + 4 * i), "color": "#34d399",
-                      "rate": f"r:{u['name']}", "wl": f"wl-u{i}-r",
-                      "label": f"{u['name']} · read"})
-        edges.append({"a": "ram", "b": f"u{i}", "off": -(4 + 4 * i), "color": "#a78bfa",
-                      "rate": f"w:{u['name']}", "wl": f"wl-u{i}-w",
-                      "label": f"{u['name']} · write"})
-    edges.append({"a": "ram", "b": "cpu", "off": 0, "color": "#fbbf24", "rate": "cpu"})
-    edges.append({"a": "ram", "b": "gpu", "off": 0, "color": "#38bdf8", "rate": "gpu"})
+        lp = round(0.35 + 0.3 * i, 2)
+        edges.append({"a": "disk", "b": "ram", "id": f"e-disk-r{i}", "off": -(4 + 4 * i),
+                      "color": "#34d399", "rate": f"r:{u['name']}", "wl": f"wl-r{i}",
+                      "label": f"{u['name']} · read", "lp": lp})
+        edges.append({"a": "ram", "b": "disk", "id": f"e-disk-w{i}", "off": -(4 + 4 * i),
+                      "color": "#a78bfa", "rate": f"w:{u['name']}", "wl": f"wl-w{i}",
+                      "label": f"{u['name']} · write", "lp": lp})
+    edges.append({"a": "ram", "b": "cpu", "id": "e-ram-cpu", "off": 0,
+                  "color": "#fbbf24", "rate": "cpu"})
+    edges.append({"a": "ram", "b": "gpu", "id": "e-ram-gpu", "off": 0,
+                  "color": "#38bdf8", "rate": "gpu"})
     return edges
 
 
 def _machine_rates(cpu_pct: float, ram_used: float, ram_total: float, gpu_rate: float,
                    units: list[dict]) -> dict:
-    """What each wire and each node glow pulses at. The read/write wires pulse at their
-    own unit's own directional traffic (/proc/diskstats is directional, so the wires are);
-    the bus and PCIe wires pulse at the destination's busyness, which is all /proc has for
-    them. 500 MB/s and 2000 iops are the reference ceilings per unit.
+    """What each wire and the storage glow pulse at. Each storage wire pulses at its own
+    unit's directional traffic (/proc/diskstats is directional, so the wires are); the
+    storage box's glow beats at its BUSIEST array, and the bus and PCIe wires pulse at the
+    destination's busyness, which is all /proc has for them. 500 MB/s and 2000 iops are the
+    reference ceilings per unit.
 
     The storage wires keep a slow floor: an idle array's wire still trickles, because a
     mounted unit whose wire is silent reads as a broken connection - above the floor the
-    wire is the unit's own traffic and nothing borrowed. The node GLOWS stay honest: at
-    rest they hold still rather than beat on borrowed motion."""
+    wire is the unit's own traffic and nothing borrowed. The glows stay honest: at rest
+    they hold still rather than beat on borrowed motion."""
     rates = {
         "cpu": min(1.0, cpu_pct / 100.0),
         "ram": min(1.0, ram_used / ram_total) if ram_total else 0.0,
         "gpu": gpu_rate,
     }
+    glow = 0.0
     for u in units:
         rates[f"r:{u['name']}"] = max(0.06, min(1.0, u["read_mbps"] / 500.0))
         rates[f"w:{u['name']}"] = max(0.06, min(1.0, u["write_mbps"] / 500.0))
-        rates[f"d:{u['name']}"] = min(1.0, max(u["read_mbps"] / 500.0,
-                                               u["iops"] / 2000.0))
+        glow = max(glow, min(1.0, max(u["read_mbps"] / 500.0, u["iops"] / 2000.0)))
+    rates["disk"] = glow
     return rates
 
 
