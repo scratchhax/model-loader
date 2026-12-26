@@ -19,6 +19,7 @@ from .routers import models as models_router
 from .routers import overview as overview_router
 from .routers import palette as palette_router
 from .routers import power as power_router
+from .routers import reports as reports_router
 from .routers import router_tab as router_tab_router
 from .routers import search as search_router
 from .routers import settings as settings_router
@@ -29,8 +30,9 @@ app = FastAPI(title="Model Loader")
 
 
 # Paths a read-only instance may still write to: its own router settings, which live in its own
-# database and drive nothing on the host.
-_READONLY_ALLOW = ("/router/",)
+# database and drive nothing on the host. /reports/ joins because its only write is the cost
+# comparison's settings (headline model, electricity price, rig cost) - same nature, same rule.
+_READONLY_ALLOW = ("/router/", "/reports/")
 
 
 @app.middleware("http")
@@ -210,6 +212,11 @@ app.include_router(strata_router.router)
 # ---------- Router ----------
 
 app.include_router(router_tab_router.router)
+
+
+# ---------- Reports ----------
+
+app.include_router(reports_router.router)
 
 
 # ---------- JSON API (read-only, for dashboards and scripts) ----------

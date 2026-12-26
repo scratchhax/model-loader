@@ -28,13 +28,12 @@ from pathlib import Path
 
 from fastapi import APIRouter
 
-from .. import db, energy, gpu_activity, hw, ini, router_api, services, updates
+from .. import db, energy, gpu_activity, hw, ini, reports, router_api, services, updates
 from ..config import settings
 from ..downloader import manager
 from . import containers as containers_page
 from . import models as models_page
 from . import overview, power
-from . import router_tab
 
 router = APIRouter(prefix="/api/v1")
 
@@ -251,7 +250,7 @@ async def energy_stats() -> dict:
             s = energy.summary(now, window_s=secs)
             wins[key] = {k: s[k] for k in ("box_wh", "box_metered_s", "box_coverage",
                                            "routed_wh", "routed_n", "requests")}
-        convs = router_tab._router_conversations(now - 86400.0, limit=15)
+        convs = reports.conversations(now - 86400.0, limit=15)
         return {"now_w": energy.summary(now)["now_w"], "windows": wins,
                 "days": energy.box_days(30, now),
                 "by_model_24h": energy.by_model(now - 86400.0),
@@ -268,16 +267,20 @@ async def energy_stats() -> dict:
 
 @router.get("/router")
 async def router_stats(range: str = "24h") -> dict:
-    """The Router tab: totals, bucketed activity, conversations and recent requests."""
-    since = router_tab._router_since(range)
+    """The routed traffic: totals, bucketed activity, conversations and recent requests.
+
+    The HTML moved to the Reports tab in v2; this endpoint's shape is unchanged, and the
+    queries now live in app.reports beside the page that renders them.
+    """
+    since = reports.since_for(range)
 
     def build() -> dict:
         return {"range": range, "since": since,
                 "recording": db.get_setting("router.record", "1") != "0",
                 "totals": router_api.totals(since),
                 "series": router_api.series(since),
-                "conversations": router_tab._router_conversations(since),
-                "requests": router_tab._router_rows(since),
+                "conversations": reports.conversations(since),
+                "requests": reports.rows(since),
                 "retention": router_api.retention_state()}
     return jsonable(await asyncio.to_thread(build))
 

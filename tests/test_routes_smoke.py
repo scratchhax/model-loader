@@ -76,6 +76,7 @@ PAGES = [
     ("/downloads", "Downloads"),
     ("/config", "models.ini"),
     ("/containers", ">Containers</h1>"),
+    ("/reports", ">Reports</h1>"),
 ]
 
 
