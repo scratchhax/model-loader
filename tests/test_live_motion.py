@@ -109,13 +109,15 @@ class TestMachine:
         assert "(orientation: portrait)" in html
         assert "wide:" in html and "stack:" in html
 
-    def test_the_stage_resizes_to_the_arrangement(self, monkeypatch):
+    def test_the_stage_resizes_when_the_user_asks_it_to(self, monkeypatch):
         html = _machine_html(monkeypatch)
-        # After a drag - and on load with a saved arrangement, and on an orientation change -
-        # the stage's height is recomputed from the union of the cards and the tops
-        # re-expressed against it, so the panel hugs what the user arranged. Between drags
-        # it only grows: a chip wrapping to a second line must not make it breathe.
-        assert "fitStage(true)" in html and "fitStage(false)" in html
+        # The hug runs on the user's word only: dropping a unit, pressing the header's
+        # autofit button, turning the screen. Never on a poll of its own - asked on load it
+        # races the stylesheet that gives the stage its height and rescales the diagram
+        # onto geometry that was never there, which is what scaled the box off the screen.
+        assert 'id="machine-autofit"' in html
+        assert "fitStage(false)" not in html
+        assert html.count("fitStage(true)") == 3      # the drag's drop, the button, reorient
         assert "stage.style.height" in html and "getBoundingClientRect" in html
 
     def test_the_unit_cards_do_not_breathe_with_their_text(self, monkeypatch):

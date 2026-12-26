@@ -20,7 +20,11 @@
   from the live node centres each frame, so a wire always meets the card it serves), and
   the arrangement survives a reload in localStorage. The defaults read the orientation:
   a left-to-right fan on a widescreen, a column on a portrait monitor - the dashboard
-  lives on both, and four cards side by side collide on the tall one.
+  lives on both, and four cards side by side collide on the tall one. The stage's height
+  hugs the units whenever you ASK for it - on a drag's drop, on the header's autofit
+  button, on an orientation change - and never on a poll: asked on load it races the
+  stylesheet that gives the stage its height, and rescales the diagram onto geometry that
+  was never there.
 
   The cards are near-opaque on purpose. The wires run centre-to-centre, so with the old
   translucent glass every wire showed through the box it connected to; opaque cards hide
@@ -42,9 +46,15 @@
      class="rounded-2xl border border-slate-200 dark:border-slate-800 ml-glass px-5 py-4 text-slate-800 dark:text-slate-200">
   <div class="flex items-baseline justify-between gap-3">
     <h2 class="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500 dark:text-slate-400">The machine</h2>
-    <span class="hidden text-[10px] text-slate-400 dark:text-slate-500 md:inline"
-          title="Pulses travel each connection and the rate flowing into a unit is that unit's own utilisation: CPU load, RAM in use, GPU compute, disk I/O. Drag a unit to rearrange the diagram; it stays where you put it.">
-      pulses into a unit at its own utilisation · drag a unit to rearrange</span>
+    <div class="flex items-center gap-2">
+      <span class="hidden text-[10px] text-slate-400 dark:text-slate-500 md:inline"
+            title="Pulses travel each connection and the rate flowing into a unit is that unit's own utilisation: CPU load, RAM in use, GPU compute, disk I/O. Drag a unit to rearrange the diagram; it stays where you put it.">
+        pulses into a unit at its own utilisation · drag a unit to rearrange</span>
+      <button id="machine-autofit"
+              class="shrink-0 rounded-md border border-slate-200 dark:border-slate-700 px-2 py-0.5 text-[10px] font-medium text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+              title="Resize the stage to hug the units where they sit - after a rearrange, or when a saved arrangement no longer fits.">
+        autofit</button>
+    </div>
   </div>
 
   <div id="machine-stage" class="relative mt-2 h-[24rem]">
@@ -201,7 +211,7 @@
         // Widescreen: left to right, disk and RAM on the bus, CPU and GPU hanging off it.
         wide:  { disk: [11, 50], ram: [42, 50], cpu: [74, 24], gpu: [76, 68] },
         // Portrait at any width: a column. Four cards side by side collide on a tall screen.
-        stack: { disk: [32, 12], ram: [52, 36], cpu: [30, 62], gpu: [68, 80] },
+        stack: { disk: [32, 12], ram: [52, 36], cpu: [30, 62], gpu: [68, 77] },
       };
       function place() {
         var d = portrait.matches ? LAYOUTS.stack : LAYOUTS.wide;
@@ -215,15 +225,12 @@
       place();
 
       // ---- the box hugs the arrangement ----
-      // The stage is only as tall as the units need: after a drag (and on load, with a saved
-      // arrangement, and whenever an orientation change puts it back) the stage's height is
-      // recomputed from the union of the cards and every top is re-expressed against it, so
-      // nothing hangs out of the panel and no dead space is left above or below. Between
-      // drags the stage only GROWS, never shrinks: chips wrapping to a second line must not
-      // make the box breathe in and out with every poll. The first fit waits for the first
-      // poll rather than running here: the stylesheet that gives the stage its height arrives
-      // a frame after this script runs, and a fit against an unstyled stage measures nothing.
-      var fitted = false;
+      // fitStage recomputes the stage's height from the union of the cards and re-expresses
+      // every top against it, so the panel hugs whatever the units are doing. It runs when
+      // the USER asks for it - dropping a unit, pressing autofit, turning the screen - and
+      // never on a poll of its own: run here, against a stylesheet that has not applied yet,
+      // it measures unstyled cards and rescales the whole diagram onto the wrong geometry.
+      // The defaults are laid out to fit on their own, so a fresh page needs no fit at all.
       function fitStage(force) {
         var s = stage.getBoundingClientRect();
         if (s.height < 40) return;   // not laid out yet: an unstyled stage measures as nothing
@@ -249,7 +256,8 @@
           els[k].style.top = p[1] + "%";
         });
       }
-      fitStage(true);
+      var fitBtn = document.getElementById("machine-autofit");
+      if (fitBtn) fitBtn.addEventListener("click", function () { fitStage(true); });
 
       function reorient() {
         stage.style.height = "";        // let the orientation's CSS height apply again
@@ -395,7 +403,6 @@
             beat("machine-node-ram", rates.ram);
             beat("machine-node-disk", rates.disk);
             beat("machine-node-gpu", d.gpu_rate || 0);
-            fitStage(false);         // a card that grew (chips wrapped) grows the box; never shrinks it
           })
           .catch(function () { /* a failed poll leaves the last numbers on screen */ });
       }
