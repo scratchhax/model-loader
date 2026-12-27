@@ -16,7 +16,7 @@ A browser UI for managing GGUF models, containers and inference engines on a per
 - **Measured throughput, not just predicted** — llama-server already reports prompt speed, generation speed and speculative acceptance for every request it serves. Model Loader reads those back out of the container logs and shows the median in the Autoconfig panel, alongside a comparison of every configuration that model has actually run under.
 - **Live overview** — power at the wall and the hottest device in the box, each with a sparkline drawn against a ceiling you set; then the [machine diagram](#the-machine-diagram), with every card, what is on it and what is moving between the parts; then the loaded model with tokens/sec in and out, how much of its context window is in use and how much of that came from cache. Power and temperature thresholds are editable from the page.
 - **GPU tenants you can move**: anything holding a card is listed, not just inference engines. Eject stops a container to free its VRAM, and restore starts it again.
-- **Engine update checks**: what each engine runs here against what its upstream has published, every six hours or on demand. It never upgrades anything by itself; it links the release notes and names the runbook. The DeepSeek engine updates itself at start, so it also gets a version pin.
+- **Engine update checks**: what each engine runs here against what its upstream has published, every six hours or on demand. It never upgrades anything by itself; it links the release notes and names the runbook.
 - **Per-backend hardware dashboard** — GPU util, VRAM used/total, temperature, power draw, fan duty and RPM; container CPU% and RSS; log tail with grep filter; one-click restart.
 - **Inline load-failure diagnosis** — when a model's load actually fails, the dashboard and backend card say which model and its exit code, and a **Diagnose** button reads that model's own log lines and maps the failure to a concrete fix (VRAM OOM → lower `ngl`/`ctx` or enable `--fit`; KV-cache overflow → quantize it; missing `model =` or `mmproj =` file; corrupt/incomplete GGUF; ctx past the trained length; port in use). An idle router with nothing loaded is normal and never raises it, a model that loads successfully afterwards clears it, and only the container's current run is read, so errors from before a restart don't linger. It only ever proposes what to check, and says so plainly when the cause isn't one it can name.
 
@@ -466,8 +466,6 @@ Only if you run Strata or its DeepSeek engine:
 | `STRATA_CONFIG_KEYS` | *(empty)* | JSON object of keys to keep set in Strata's run config, e.g. `{"idle_unload_s": 300}`. |
 | `STRATA_YIELD_URL` | `http://model-loader:8090/internal/yield` | Where Strata asks for the cards back before it reloads, when time-share is on. |
 | `DEEPSEEK_CONTAINER` | `strata-ds` | The DeepSeek engine's container name. |
-| `DEEPSEEK_ENV_PATH` | *(beside the Strata env file)* | Holds the DeepSeek engine version pin. |
-| `DEEPSEEK_ENGINE_DIR` | *(under the Strata directory)* | Where installed DeepSeek engine versions are found. |
 
 ## Multi-GPU
 
