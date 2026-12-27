@@ -288,7 +288,7 @@ def strata_yield() -> str:
     """
     from .. import gpu_procs
     stopped = []
-    for r in gpu_holders():
+    for r in gpu_holders(fresh=True):
         if not r["running"] or not r["backend"]:
             continue
         if r["engine"] == strata_engine.ENGINE:
