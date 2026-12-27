@@ -110,6 +110,7 @@ Everything that is identical on every row has been taken off the row. The per-ba
 Everything the pages show is also served as read-only JSON under **`/api/v1`**, for a wall dashboard, Home Assistant or a script. `GET /api/v1` lists the endpoints. The ones worth knowing:
 
 - **`/api/v1/status`**: the whole Overview in one call: the loaded model and its throughput, every card and who is on it, power, heat, RAM, disks and the engine switch.
+- **`/api/v1/machine`**: the Overview's machine diagram as numbers: storage, network, RAM, CPU, power and each card, what is joined to what, and the 0 to 1 rate each wire pulses at. Rates are measured since the previous call by any client, so poll it about once a second.
 - **`/api/v1/series`**: the histories behind the sparklines as raw `[timestamp, value]` pairs: tok/s and context per backend, compute per card and tenant, power, load and RAM.
 - **`/api/v1/router?range=7d`**: the Reports page's totals, activity buckets, conversations and recent requests.
 - `/api/v1/containers`, `/api/v1/downloads`, `/api/v1/models`, `/api/v1/updates` and `/api/v1/engines/switch`: those pages' figures.

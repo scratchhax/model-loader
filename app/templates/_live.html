@@ -12,6 +12,8 @@
       line ends at "now"; its leading edge travels to every newest reading over one interval.
     * Numbers marked data-count count from the old value to the new one over their panel's poll
       interval, hooked on HTMX's swap.
+    * The machine diagram (_machine.html) runs on this same clock and frame loop, through
+      window.mlLive, rather than on a second loop of its own.
     * Rings and bars move through CSS transitions whose duration is their panel's poll interval,
       linear (in the templates, not here).
 
@@ -29,7 +31,8 @@
   const SERIES_MS = 1000;
   const SVGNS = "http://www.w3.org/2000/svg";
   const HEAT = {{ heat_stops | tojson }};
-  const KINDS = { llm: "text-sky-500", image: "text-fuchsia-500", audio: "text-lime-400", other: "text-slate-400 dark:text-slate-500" };
+  const KINDS = { llm: "text-sky-500", image: "text-fuchsia-500", audio: "text-lime-400", other: "text-slate-400 dark:text-slate-500",
+    read: "text-emerald-600 dark:text-emerald-400", write: "text-violet-600 dark:text-violet-400" };
 
   function heatColor(f) {
     f = Math.min(1, Math.max(0, f || 0));
@@ -155,7 +158,8 @@
       else {
         let peak = 0;
         for (const L of this.layers.values()) for (const [ts, v] of L.pts) if (ts >= start && v > peak) peak = v;
-        const target = Math.max(1e-9, peak) * 1.05;
+        // A floor keeps a trickle on an idle box looking like a trickle.
+        const target = Math.max(1e-9, this.spec.floor || 0, peak) * 1.05;
         this.scale = this.scale == null ? target : this.scale + (target - this.scale) * 0.08;
       }
       const s = this.scale || 1;
@@ -195,6 +199,7 @@
   }
 
   let data = null;
+  const flows = {};           // name -> [[ts, in, out], ...]
   function feed() {
     if (!data) return;
     for (const ch of charts.values()) {
@@ -215,6 +220,14 @@
       } else if (spec.src === "power" || spec.src === "temp") {
         spec.topValue = parseFloat(ctx.top) || null;
         ch.set(spec.src, (data.power || {})[spec.src === "power" ? "watts" : "temp_c"] || [], { style: "heat" });
+      } else if (spec.src === "load") {
+        spec.topValue = 100;
+        ch.set("load", (data.host || {}).load_pct || [], { style: "heat" });
+      } else if (spec.src === "flow") {
+        // Traffic both ways, [ts, in, out], recorded by whoever polls it (the machine diagram).
+        const rows = flows[spec.key] || [];
+        ch.set("in", rows.map((f) => [f[0], f[1]]), { style: "read", width: 1.5 });
+        ch.set("out", rows.map((f) => [f[0], f[2]]), { style: "write", width: 1.5 });
       }
       ch.sweep();
     }
@@ -275,8 +288,28 @@
   });
   const fmt = (v, dec, sep) => sep ? v.toLocaleString(undefined, { minimumFractionDigits: dec, maximumFractionDigits: dec }) : v.toFixed(dec);
 
+  // Count an element to `to` over `dur` ms, from wherever it is on screen now.
+  function count(el, to, dec, dur) {
+    const text = to == null || !isFinite(to) ? "–" : to.toFixed(dec);
+    const tw = tweens.get(el), from = tw ? tw.at : parseNum(el.textContent);
+    if (tw ? tw.text === text : el.textContent === text) return;
+    if (from == null || text === "–") { tweens.delete(el); el.textContent = text; return; }
+    tweens.set(el, { from, to, at: from, t0: performance.now(), dur, dec, sep: false, text });
+  }
+
+  // Move one number an element is drawn from (a width, a heat) to `to` over `dur` ms. Frame loop
+  // rather than CSS, so a throttled page never leaves a bar stuck between two readings.
+  const glides = new Map();   // element -> {from, to, at, t0, dur, apply}
+  function glide(el, to, dur, apply) {
+    const g = glides.get(el), at = g ? g.at : el._mlAt;
+    if (at === undefined) { el._mlAt = to; apply(to); return; }
+    if ((g ? g.to : at) === to) return;
+    glides.set(el, { from: at, to, at, t0: performance.now(), dur, apply });
+  }
+
   // ---------------------------------------------------------------------- the frame loop
 
+  const hooks = new Set();    // run every frame until they return false
   let lastFrame = 0;
   function draw(t) {
     lastFrame = t;
@@ -287,10 +320,29 @@
       el.textContent = p >= 1 ? tw.text : fmt(tw.at, tw.dec, tw.sep);
       if (p >= 1) tweens.delete(el);
     }
+    for (const [el, g] of glides) {
+      const p = Math.min(1, (t - g.t0) / g.dur);
+      g.at = el._mlAt = g.from + (g.to - g.from) * Math.max(0, p);
+      g.apply(g.at);
+      if (p >= 1 || !el.isConnected) glides.delete(el);
+    }
+    for (const fn of hooks) if (fn(t) === false) hooks.delete(fn);
     for (const ch of charts.values()) if (ch.el.isConnected) ch.frame(t);
   }
   function animate(t) { draw(t); requestAnimationFrame(animate); }
   setInterval(() => { const t = performance.now(); if (t - lastFrame > 400) draw(t); }, 100);
+
+  window.mlLive = {
+    heatColor, count, glide,
+    onFrame: (fn) => hooks.add(fn),
+    // Record one traffic reading for a "flow" chart, keeping what the longest chart shows.
+    flow(name, ts, rd, wt) {
+      const rows = flows[name] || (flows[name] = []);
+      rows.push([ts, rd, wt]);
+      while (rows[0][0] < ts - 200) rows.shift();
+    },
+    redraw() { mount(); feed(); },
+  };
 
   mount();
   requestAnimationFrame(animate);

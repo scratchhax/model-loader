@@ -4,9 +4,8 @@ Charts are drawn in the browser (_live.html) from /api/v1/series and must surviv
 HTMX swaps; rings and bars move linearly over their panel's poll interval; levels against a
 ceiling are coloured on the heat ramp, tenants keep their kind colours.
 
-The per-GPU panels are now THE MACHINE (_machine.html): no charts, rings or legends - heat-
-coloured bars that move over the poll, tenant chips that keep the kind colours, and pulses
-that run into each unit at that unit's own utilisation.
+The machine diagram (_machine.html) runs on the same clock and frame loop: its script patches the
+readings from /machine/data and nothing in it is ever swapped.
 """
 
 from __future__ import annotations
@@ -45,177 +44,63 @@ class TestHeat:
 
 def _machine_html(monkeypatch, comfy=None):
     _wire(monkeypatch, comfy=comfy)
-    return templates.env.get_template(
-        "_machine.html").render(**overview._machine_payload(LLM))
+    return templates.env.get_template("_machine.html").render(m=overview._machine_payload(LLM))
 
 
 class TestMachine:
-    def test_the_compute_bar_is_heat_and_moves_for_the_whole_second(self, monkeypatch):
+    def test_it_runs_on_the_pages_own_clock_and_frame_loop(self, monkeypatch):
         html = _machine_html(monkeypatch)
-        bar = html.split('id="machine-gpu-0-barfill"')[1].split(">")[0]
-        assert f"background: {heat(0.37)}" in bar           # 37% util on the wired card
-        assert "duration-1000 ease-linear" in bar and "emerald" not in bar
-        assert 'id="machine-gpu-0-num"' in html and ">37%<" in html
+        # One loop for the page: the diagram hooks _live.html's instead of starting another.
+        assert "window.mlLive" in html and "live.onFrame(frame)" in html
+        assert "requestAnimationFrame" not in html
+        page = templates.env.get_template("_live.html").render()
+        for name in ("heatColor", "count", "glide", "onFrame", "flow", "redraw"):
+            assert re.search(rf"window\.mlLive = \{{.*?\b{name}\b", page, re.S), name
 
-    def test_vram_bar_moves_linearly_too(self, monkeypatch):
+    def test_nothing_is_swapped_by_htmx(self, monkeypatch):
         html = _machine_html(monkeypatch)
-        seg = html.split('id="machine-gpu-0-vbarfill"')[1].split(">")[0]
-        assert "duration-1000 ease-linear" in seg
+        assert 'fetch("/machine/data"' in html and "hx-get" not in html.split("<script")[0]
 
-    def test_tenant_kinds_ride_on_the_chips(self, monkeypatch):
-        html = _machine_html(monkeypatch, comfy=ga.parse_comfy(ACTIVE, DONE))
-        c0 = html.split('id="machine-gpu-0-chips"')[1].split('id="machine-gpu-1-chips"')[0]
-        assert "llama-gpu0" in c0 and "bg-sky-500" in c0 and "64 tok/s" in c0
-        c1 = html.split('id="machine-gpu-1-chips"')[1]
-        assert "comfy" in c1 and "bg-fuchsia-500" in c1 and "+2 queued" in c1
-
-    def test_the_pulses_run_into_each_unit_at_its_own_utilisation(self, monkeypatch):
+    def test_its_charts_are_live_charts(self, monkeypatch):
         html = _machine_html(monkeypatch)
-        # One path per connection, the dots live on their own layer, and both the movement
-        # (requestAnimationFrame) and the numbers (a /machine/data poll) run off the stable
-        # DOM - no HTMX swap ever restarts a pulse.
-        for edge in ("e-disk-r0", "e-disk-w0",             # one storage array's cable pair
-                     "e-net-rx0", "e-net-tx0",             # one NIC's in/out pair into the CPU
-                     "e-ram-cpu", "e-ram-gpu"):
-            assert f'id="{edge}"' in html
-        assert 'id="machine-pulses"' in html
-        assert "requestAnimationFrame" in html and 'fetch("/machine/data"' in html
-        for node in ("machine-node-cpu", "machine-node-ram", "machine-node-disk",
-                     "machine-node-gpu", "machine-node-net"):
-            assert f'id="{node}"' in html
-        assert "prefers-reduced-motion" in html
-        # The pulse colours are the labels' colours: reads green, writes purple, the bus
-        # amber, PCIe sky - a dot and the word it describes are never two colours apart.
-        # The wire table arrives as JSON and every storage unit carries its OWN pair: the
-        # r:/w: rates are that unit's own directional traffic, so a box with two arrays
-        # has two green reads and two purple writes, never one pooled pair.
-        assert '"rate": "r:nvme0n1"' in html and '"rate": "w:nvme0n1"' in html
-        assert '"rate": "cpu"' in html and '"rate": "gpu"' in html
-        # The wire table is an OBJECT with an edges key: the script reads MODEL.edges, and
-        # a bare list here once threw "undefined (reading 'map')" and left every wire on
-        # its markup default.
-        spec = json.loads(re.search(r'id="machine-edges">(.*?)</script>', html, re.S).group(1))
-        assert set(spec) == {"edges"}
-        assert [e["id"] for e in spec["edges"][:2]] == ["e-disk-r0", "e-disk-w0"]
-        # And the wires say it themselves: each is stroked in its own colour even with no
-        # pulses on it, and each CABLE labels itself between its two wires in those colours
-        # and with its unit's name - the pairing of wires and word is painted on the wires,
-        # not inferred from a card. One label per pair, because two wordy pills cannot fit in
-        # the couple of dozen pixels between one array's lanes.
-        assert "stroke: rgb(16 185 129" in html and "stroke: rgb(139 92 246" in html
-        assert 'id="wl-r0"' in html and 'id="wl-w0"' not in html
-        assert ('>nvme0n1 <span class="text-emerald-600 dark:text-emerald-400">r</span>/'
-                '<span class="text-violet-600 dark:text-violet-400">w</span></div>') in html
-        assert "rates[e.rate]" in html and "e.wlEl.style.left" in html
-        # The fifth node and its cables are in the fragment, not just in the payload: the NIC's
-        # cable is green in and purple out like every other byte counter on the box, it labels
-        # itself once between its wires, and the poll patches its numbers and beats its glow at
-        # rates.net.
-        assert 'id="machine-unit-net"' in html and 'id="wl-nx0"' in html
-        assert ('>enp9s0 <span class="text-emerald-600 dark:text-emerald-400">in</span>/'
-                '<span class="text-violet-600 dark:text-violet-400">out</span></div>') in html
-        assert 'var UNITS = ["disk", "ram", "cpu", "gpu", "net"];' in html
-        assert 'rich("machine-net-sub", d.net && d.net.sub);' in html
-        assert 'beat("machine-node-net", rates.net' in html
+        specs = [json.loads(x) for x in re.findall(r"data-live-chart='([^']+)'", html)]
+        assert [(s["src"], s.get("key")) for s in specs] == [
+            ("flow", "disk"), ("flow", "net"), ("load", None), ("power", None), ("temp", None)]
+        # Traffic has no ceiling to be drawn against, so its scale has a floor: a trickle on an
+        # idle box must not fill the chart.
+        assert all(s["floor"] > 0 for s in specs if s["src"] == "flow")
 
-        # The fan's perpendicular offsets are measured in PIXELS: the viewBox is
-        # anisotropic - one unit is 1% of width AND 1% of height - so the old viewBox-unit
-        # offsets were forty to eighty pixels sideways on a vertically stacked pair, flung
-        # past the card edges with nothing attached. drawEdges takes the direction through
-        # the stage rect; these two conversions are what that looks like, pinned.
-        assert "nx * mag / s.width * 100" in html
-        assert "ny * mag / s.height * 100" in html
-        # The normal is CANONICAL, not the wire's own: derived from travel it points one way
-        # for storage->RAM and the other for the reversed write beside it, so one cable's two
-        # wires meant opposite physical things - and dragging storage across RAM flipped the
-        # whole fan. Reading order decides it instead: down for a fan that stacks vertically,
-        # right for one that stacks horizontally, so an off is reading order in every
-        # arrangement and each cable scans read-then-write. Keying on one axis alone would
-        # flip the stack as soon as the wire tilted off flat.
-        assert "if (Math.abs(ny) >= Math.abs(nx) ? ny < 0 : nx < 0) { nx = -nx; ny = -ny; }" in html
-        # And every lane is clamped to what BOTH cards can receive (the support radius of
-        # each box along the wire's normal), so a crowded fan or a narrow browser window
-        # pulls the outer wires back onto the card faces instead of missing them.
-        assert "Math.min(halfProj(e.a, nx, ny), halfProj(e.b, nx, ny))" in html
-        # Each label sits at its own point (lp) along the VISIBLE run between the facing
-        # edges - the path itself runs centre to centre, and a fraction of that whole line put
-        # the words right on top of a card's numbers - and BETWEEN the two wires of its cable
-        # (loff), since a pill is far wider than the gap between two lanes.
-        assert "lo = halfProj(e.a, ux, uy) + 8" in html
-        assert "hi = n - halfProj(e.b, ux, uy) - 8" in html
-        assert "loff = e.loff === undefined ? mag : e.loff" in html
-        assert "nx * loff / s.width * 100" in html and "ny * loff / s.height * 100" in html
-        # The wires and the dots ride BENEATH the cards (no z-index; the cards come later
-        # in the DOM and paint over them): the cards hide each wire's inner half, so a wire
-        # reads as plugging into the card's OUTER edge instead of lying across its face and
-        # dying there, and the pulse dots emerge from the edge with it. The LABELS ride on
-        # top (z-30): a wire's word must never hide under a box it describes.
-        assert 'class="pointer-events-none absolute inset-0 h-full w-full"' in html
-        assert 'id="machine-pulses" class="pointer-events-none absolute inset-0"' in html
-        assert 'pointer-events-none absolute inset-0 z-30' in html
-        # The poll patches the coloured sub lines as MARKUP - their words are spans - so a
-        # textContent write would leave the tags showing as text on every poll.
-        assert 'rich("machine-disk-sub", d.disk && d.disk.sub)' in html
-        assert 'rich("machine-ram-sub", d.ram && d.ram.sub)' in html
-        assert 'rich("machine-cpu-sub", d.cpu && d.cpu.sub)' in html
-
-    def test_the_units_are_draggable_and_the_wires_follow(self, monkeypatch):
+    def test_the_stage_has_its_height_before_the_script_runs(self, monkeypatch):
         html = _machine_html(monkeypatch)
-        # Every unit is a grabbable wrapper, the arrangement survives a reload, and the paths
-        # are recomputed from the node centres each frame - a dragged card takes its wires
-        # with it instead of leaving them pointing at where it used to be.
-        for unit in ("machine-unit-disk", "machine-unit-ram",
-                     "machine-unit-cpu", "machine-unit-gpu"):
-            assert f'id="{unit}"' in html
-        assert "ml-machine-pos-v3" in html and "pointerdown" in html
-        assert "getPointAtLength" in html and "drawEdges" in html
-        # The dashboard lives on a widescreen AND on a portrait monitor: two default
-        # layouts, picked by the same orientation query the stage height uses.
-        assert "(orientation: portrait)" in html
-        assert "wide:" in html and "stack:" in html
+        # The stylesheet and the script's two-card layout agree, so the page below never jumps.
+        css = int(re.search(r"\.mc-stage \{[^}]*height: (\d+)px", html).group(1))
+        tile = int(re.search(r"TILE_H = (\d+)", html).group(1))
+        floor = int(re.search(r"Math\.max\((\d+), 34 \+ n \* TILE_H\)", html).group(1))
+        assert css == floor == 34 + 2 * tile
 
-    def test_the_box_is_a_fixed_size(self, monkeypatch):
+    def test_every_wire_colour_exists_in_both_themes(self, monkeypatch):
         html = _machine_html(monkeypatch)
-        # The stage's height is CSS's alone - 18rem on a widescreen, 27rem in the portrait
-        # column - and no script writes it: a fit that ran on load raced the stylesheet and
-        # rescaled the diagram off the screen, and one that followed the cards made the box
-        # breathe. Dragging clamps each card by its own extents instead, so the fixed box
-        # always holds the whole arrangement.
-        assert 'id="machine-stage" class="relative mt-2 h-[18rem]"' in html
-        assert "#machine-stage { height: 27rem; }" in html
-        # The base height is ALSO in the fragment's own <style> block: the inline script
-        # runs the moment the fragment is inserted and the Tailwind CDN has not styled the
-        # DOM yet - the stage measured zero height, every clamp came back null, and the
-        # cards stayed stacked at their markup defaults (one disk card under another).
-        assert "#machine-stage { height: 18rem; }" in html
-        assert "fitStage" not in html and "machine-autofit" not in html
-        assert "style.height" not in html
-        assert "el.offsetWidth / 2" in html and "el.offsetHeight / 2" in html
+        light, dark = html.split(".dark #machine-panel {")
+        used = {w["color"] for c in overview._machine_payload(LLM)["cables"] for w in c["wires"]}
+        assert used == {"read", "write", "bus", "pcie", "power"}
+        for c in used:
+            assert f"--mc-{c}:" in light and f"--mc-{c}:" in dark.split("}")[0]
 
-    def test_the_cpu_node_lights_one_cell_per_core(self, monkeypatch):
-        html = _machine_html(monkeypatch)
-        # One cell per core on the HEAT ramp - the same stops web.py's heat() paints the
-        # first paint with - and the poll recolours them in place by id. The row count
-        # follows the core count and never changes between polls: the grid does not breathe.
-        assert 'id="machine-cpu-cores"' in html and "grid-cols-10" in html
-        for i in (0, 1, 2, 3):
-            assert f'id="machine-core-{i}"' in html
-        assert f'background: {heat(0.91)}' in html        # the wired 91% core, lit hot
-        assert "heatColor(cores[ci] / 100)" in html
-        assert "var HEAT = " in html                      # the browser's copy of the stops
+    def test_reduced_motion_is_honoured(self, monkeypatch):
+        assert "prefers-reduced-motion" in _machine_html(monkeypatch)
 
-    def test_the_unit_cards_do_not_breathe_with_their_text(self, monkeypatch):
+    def test_a_press_on_eject_never_starts_a_drag(self, monkeypatch):
         html = _machine_html(monkeypatch)
-        # The readings wrap: a disk's sub line runs two lines when it is busy and the strata
-        # arena note comes and goes with the container. Every unit's sub line - CPU, RAM and
-        # each storage card - reserves the same two lines, so a card's size never depends on
-        # what its text happens to say - and with the stage fixed too, nothing breathes.
-        # Five nodes; the ones whose sub line lists several devices (storage arrays,
-        # NICs) hold their box at a fixed height, so cards never resize as traffic
-        # names more of them.
-        assert html.count("line-clamp-2 h-[2.75em]") == 4
-        # The thermals never wrap either: they are one line beside a truncating name.
-        assert 'id="machine-gpu-0-therm"' in html and "whitespace-nowrap" in html
+        assert 'ev.target.closest("button")' in html
+        # The chips are swapped from the poll, so their buttons have to be wired up again.
+        assert "window.htmx.process(t.chips)" in html
+
+    def test_the_payload_cannot_break_out_of_its_script_tag(self, monkeypatch):
+        _wire(monkeypatch)
+        m = overview._machine_payload(LLM)
+        m["gpus"][0]["name"] = "</script><script>alert(1)</script>"
+        html = templates.env.get_template("_machine.html").render(m=m)
+        assert "<script>alert(1)" not in html
 
 
 class TestBoxBar:

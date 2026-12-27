@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from .. import db, gpu_activity, gpu_procs, hf, hw, ini, services, telemetry, vram_live
+from .. import db, gpu_activity, gpu_procs, hf, hw, ini, power_cap, services, telemetry, vram_live
 from .. import strata as strata_engine
 from .. import strata_models
 from .. import engine_registry
@@ -14,8 +15,9 @@ from ..config import settings
 from ..downloader import manager
 from ..fit import _gpu_tenants, _solo_backend
 from ..utils import human_bytes
-from ..web import heat, templates
-from .power import _host_stats_context, _power_context, _power_settings_context
+from ..web import templates
+from .power import (_LOAD_CRIT_PCT, _LOAD_WARN_PCT, _RAM_CRIT_FREE_GB, _RAM_WARN_FREE_GB, _disk_entry,
+                    _host_stats_context, _power_context, _power_settings, _power_settings_context)
 
 router = APIRouter()
 
@@ -665,245 +667,209 @@ def _ring(segs: list[dict]) -> list[dict]:
 
 @router.get("/machine", response_class=HTMLResponse)
 async def machine_partial(request: Request) -> HTMLResponse:
-    """The machine diagram: the box's units as nodes, pulses into a unit at its own
-    utilisation. Rendered once on page load - after that the browser patches the numbers
-    from /machine/data and the pulse loop reads the same rates, so nothing here is polled
-    by HTMX and nothing restarts under it."""
+    """The machine diagram: the box's units joined by wires that pulse at their own traffic or
+    load. Rendered once on page load; after that the browser patches the readings from
+    /machine/data, so nothing here is polled by HTMX and nothing restarts under it."""
     llm = await _llm_activity()
     payload = await asyncio.to_thread(_machine_payload, llm)
-    return templates.TemplateResponse("_machine.html", {"request": request, **payload})
+    return templates.TemplateResponse("_machine.html", {"request": request, "m": payload})
 
 
 @router.get("/machine/data")
 async def machine_data() -> dict:
-    """The same payload as /machine's first paint, once a second: numbers, bar colours,
-    chips HTML and the four pulse rates."""
+    """The same payload as /machine's first paint, once a second."""
     llm = await _llm_activity()
     return await asyncio.to_thread(_machine_payload, llm)
 
 
-# The IO vocabulary: a READ is green and a WRITE is purple, and the pulse wires carry exactly
-# those colours (the read wire runs disk into RAM, the write wire back out). The memory bus to
-# CPU is amber, PCIe to GPU sky. Every label below is coloured with the pulse it describes, so
-# a number on a card and the dots running its wire are the same colour saying the same thing.
-_RD = "text-emerald-600 dark:text-emerald-400"
-_WT = "text-violet-600 dark:text-violet-400"
-_LO = "text-amber-600 dark:text-amber-400"
-# The NIC's two directions are a read and a write like every other pair on the box: green is
-# bytes arriving, purple is bytes leaving, same tokens as storage and RAM so one glance at a
-# colour means one thing wherever it appears. Sky is left to the PCIe wire alone, because that
-# one names a fabric rather than a direction - and no counter on this stack says which way
-# anything crossed it.
-_SK = "text-sky-600 dark:text-sky-400"
+# Three storage units get a cable each. More are bundled by type, because the gap between two
+# units holds about three cables before the wires and their names print over each other: on a box
+# with eight disks, eight cables was a wall of overlapping lines.
+_MAX_CABLES = 3
+_DISK_FAMILY = re.compile(r"^(nvme|sd|md|xvd|vd)")
+
+
+def _disk_groups(units: list[dict]) -> list[dict]:
+    """The storage units as the diagram wires them: each on its own, or bundled by type."""
+    if len(units) <= _MAX_CABLES:
+        return [{**u, "label": u["name"], "devices": [u["name"]]} for u in units]
+    groups: dict[str, dict] = {}
+    for u in units:
+        m = _DISK_FAMILY.match(u["name"])
+        fam = m.group(1) if m else u["name"]
+        g = groups.setdefault(fam, {"name": fam, "read_mbps": 0.0, "write_mbps": 0.0,
+                                    "iops": 0.0, "devices": []})
+        for k in ("read_mbps", "write_mbps", "iops"):
+            g[k] = round(g[k] + u[k], 1)
+        g["devices"].append(u["name"])
+    for g in groups.values():
+        n = len(g["devices"])
+        g["label"] = f"{g['name']} ×{n}" if n > 1 else g["devices"][0]
+    return list(groups.values())
+
+
+def _level(value: float | None, warn: float, crit: float) -> str:
+    """"crit", "warn" or "" for a reading that is worse the higher it goes."""
+    v = value or 0.0
+    return "crit" if v >= crit else "warn" if v >= warn else ""
+
+
+def _short_card(name: str) -> str:
+    """The card's name without its vendor: "RTX 5070", "R9700"."""
+    return re.sub(r"^(NVIDIA GeForce|NVIDIA|AMD Radeon|AMD) (AI PRO )?", "", name or "")
 
 
 def _machine_payload(llm: dict[str, dict], strip: dict | None = None) -> dict:
-    """The machine diagram's whole contract in one dict: what each unit shows, and the rate
-    its inbound pulses travel at. Built on _cards_context so the GPU node's chips and the
-    card panels it replaced agree about who is on which card; the chips are rendered HERE,
-    once, and handed to the browser as a string so first paint and poll cannot disagree.
-    The sub lines are HTML: their words are coloured with the pulse they describe."""
+    """The machine diagram's whole contract in one dict: what each unit reads, the wires between
+    them, and the rate each wire pulses at. Numbers, not markup, so the browser can count and
+    move between them and another dashboard can read the same feed (/api/v1/machine).
+
+    Built on _cards_context so the GPU tiles and /cards agree about who is on which card. The
+    tenant chips are the one thing rendered here, by one template, so the first paint and every
+    poll cannot disagree; the JSON API drops them."""
     ctx = _cards_context(llm, strip)
     load = hw.host_load()
     ram_total = hw.host_ram_gb()
     ram_avail = hw.host_ram_available_gb()
     ram_used = max(0.0, ram_total - ram_avail)
-    arena = hw.strata_arena_gb()
-    disk = hw.disk_io_rates()
+    swap_used, swap_total = hw.host_swap_gb()
     mem = hw.host_mem_io_rates()
-    net = hw.net_io_rates()
-    nics = net.get("units") or []
+    disk = hw.disk_io_rates()
+    groups = _disk_groups(disk.get("units") or [])
+    nics = (hw.net_io_rates().get("units")) or []
+
     gpus = []
-    for i, p in enumerate(ctx["panels"]):
+    for p in ctx["panels"]:
         c = p["card"]
-        # The thermals as ONE string the poll replaces whole: temp, power against its enforced
-        # cap, and the fan when the card reports one. Built here so the first paint and every
-        # poll spell it identically - the old panel's header said "120 / 175 W · fan 30%".
+        # The thermals as ONE string: temp, power against its enforced cap, and the fan when the
+        # card reports one. Built here so the first paint and every poll spell it identically.
         therm = f"{c.temp_c:.0f}°C · {c.power_w:.0f}"
         if c.power_cap_w:
-            therm += f" / {c.power_cap_w:.0f}"
+            therm += f"/{c.power_cap_w:.0f}"
         therm += " W"
         if c.fan_pct:
             therm += f" · fan {c.fan_pct:.0f}%"
         gpus.append({
-            "idx": i, "index": c.index, "name": c.name,
+            "index": c.index, "name": c.name, "short": _short_card(c.name),
             "util": round(c.util_pct, 1),
-            "num": f"{c.util_pct:.0f}%",
-            "bar_pct": round(c.util_pct, 1),
-            "bar_color": heat(c.util_pct / 100.0),
             "therm_txt": therm,
-            "vram_pct": round(c.vram_pct, 1),
-            "vram_txt": f"{c.vram_used_gb:.1f}/{c.vram_total_gb:.0f} GB",
-            # The card's own memory-controller busy %, kept off the VRAM bar's sentence because
-            # it is a different link: GPU->VRAM, not the PCIe path to host RAM. Cards whose
-            # driver does not report it hold an empty string, so nothing is claimed about them.
+            "vram_used_gb": round(c.vram_used_gb, 2), "vram_total_gb": round(c.vram_total_gb, 2),
+            "vram_txt": f"{c.vram_used_gb:.1f} / {c.vram_total_gb:.0f} GB",
+            # The card's own memory-controller busy %, never put on the PCIe wire: it is GPU to
+            # VRAM. Cards whose driver does not report it hold an empty string.
             "mem_txt": (f"vram busy {c.mem_busy_pct:.0f}%" if c.mem_busy_pct else ""),
-            "rate": min(1.0, c.util_pct / 100.0),
-            "chips_html": templates.env.get_template("_machine_chips.html").render(panel=p),
+            "segs": [{"label": s["label"], "kind": s["kind"], "gb": round(s["gb"], 2),
+                      "pct": round(s["pct"], 2)} for s in p["segs"]],
+            "kinds": {r["label"]: r["kind"] for r in p["rows"]},
+            "glow": p["glow"],
+            "chips_html": templates.env.get_template("_machine_chips.html").render(panel=p).strip(),
         })
+
+    cfg = _power_settings()
+    pw = hw.power_rollup(cfg["power_baseline_w"], cfg["psu_efficiency"])
+    off_cap = len(power_cap.status()["off"])
     cpu_pct = load["pct"] if load.get("ok") else 0.0
-    gpu_rate = max((g["rate"] for g in gpus), default=0.0)
     return {
-        "cpu": {"num": f"{cpu_pct:.0f}%",
-                "sub": (f'<span class="{_LO}">load</span> '
-                        f"{load['load1']:.2f} · {load['cores']} cores"),
-                "cores": hw.host_core_rates()},
-        # RAM's headline number is occupancy - how much of the box is spoken for - and its
-        # sub line is the page-cache traffic through it, coloured like the wires that carry
-        # it: the same read green and write purple as the disk node, because it IS the disk
-        # node's traffic, counted where it lands.
-        "ram": {"num": f"{ram_used:.1f}/{ram_total:.0f} GB" if ram_total else "no reading",
-                "sub": ((f'<span class="{_RD}">read {mem["read_mbps"]:.1f} MB/s</span>'
-                         f' · <span class="{_WT}">write {mem["write_mbps"]:.1f} MB/s</span>'
-                         + (f" · {arena:.0f} GB pinned by strata" if arena else ""))
-                        if ram_total else "meminfo is not answering")},
-        # ONE storage box for the whole box: the arrays are the machine's storage, and the
-        # per-unit story is told by the wire pairs leaving it - every mounted unit gets its
-        # OWN read/write pair into RAM (edges below), so the box stays a single card and
-        # its sub line lists every array's traffic: name, read green over write purple,
-        # iops. A headline number alone would hide which array is working.
-        "disk": {"num": f"{disk['read_mbps']:.1f} MB/s",
-                 "sub": "".join(
-                     f'<span class="block" title="{u["name"]}: read / write MB/s, iops">'
-                     f'<span class="font-semibold text-slate-600 dark:text-slate-300">{u["name"]}</span> '
-                     f'<span class="{_RD}">{u["read_mbps"]:.1f}</span>/'
-                     f'<span class="{_WT}">{u["write_mbps"]:.1f}</span> MB/s'
-                     f' · {u["iops"]:.0f} iops</span>'
-                     for u in disk.get("units") or []) or "no mounted disks"},
-        # ONE network node for the box's physical NICs, wired to the CPU: packets are DMA'd in
-        # and handed to the stack there. The headline is total traffic in both directions - one
-        # number per direction would compete with itself at display size - and the sub line names
-        # each interface with its rx/tx, its negotiated speed and its drops, because "0.4 MB/s"
-        # only means something next to "1 Gb/s". Containers' veth traffic stays out: it is
-        # double-counted on the way through the bridge and never crosses this wire.
-        "net": {"num": f"{net['rx_mbps'] + net['tx_mbps']:.1f} MB/s" if nics else "idle",
-                "sub": "".join(
-                    f'<span class="block" title="{u["name"]}: in / out MB/s, drops/s">'
-                    f'<span class="font-semibold text-slate-600 dark:text-slate-300">{u["name"]}</span> '
-                    f'<span class="{_RD}">{u["rx_mbps"]:.1f}</span>/'
-                    f'<span class="{_WT}">{u["tx_mbps"]:.1f}</span> MB/s'
-                    # :g not .1f: a gigabit link says "1 Gb/s", and the line has to fit beside
-                    # the interface's name without wrapping onto a second row.
-                    + (f' · {u["speed_mbps"] / 1000:g} Gb/s' if u["speed_mbps"] >= 100
-                       else ' · no link')
-                    # A drop or two every few seconds rounds to "0 drop/s", which would read as a
-                    # nameplate zero rather than noise, so the line appears only at one a second -
-                    # where the number printed is true to the unit it claims.
-                    + (f' · {u["drops_s"]:.0f} drop/s' if u["drops_s"] >= 1 else '')
-                    + '</span>' for u in nics) or "host sysfs is not mounted"},
+        "ts": time.time(),
+        "cpu": {"pct": cpu_pct, "load1": load["load1"], "threads": load["cores"],
+                "cores": hw.host_core_rates(), "temp_c": pw["cpu_temp_c"],
+                "level": _level(cpu_pct, _LOAD_WARN_PCT, _LOAD_CRIT_PCT)},
+        # The page cache's traffic is storage's traffic counted where it lands, which is why RAM
+        # reads and writes in the storage wires' green and purple.
+        "ram": {"used_gb": round(ram_used, 1), "total_gb": ram_total, "avail_gb": ram_avail,
+                "pinned_gb": round(hw.strata_arena_gb(), 1),
+                "read_mbps": mem["read_mbps"], "write_mbps": mem["write_mbps"],
+                "swap_used_gb": swap_used, "swap_total_gb": swap_total,
+                "level": ("" if not 0 < ram_avail < _RAM_WARN_FREE_GB else
+                          "crit" if ram_avail < _RAM_CRIT_FREE_GB else "warn")},
+        # groups are what the wires carry; units are every mounted disk on its own.
+        "disk": {"read_mbps": disk["read_mbps"], "write_mbps": disk["write_mbps"],
+                 "groups": groups, "units": disk.get("units") or [],
+                 "free": [{"label": d["label"], "free_gb": round(d["free"], 1),
+                           "used_pct": d["used_pct"],
+                           "level": "crit" if d["crit"] else "warn" if d["warn"] else ""}
+                          for d in map(_disk_entry, hw.host_disks(settings.models_dir))]},
+        # Empty when the host's sysfs is not mounted: this namespace sees only the container's own
+        # veth then, and that is not the machine's uplink.
+        "net": {"units": nics},
+        "power": {"wall_w": pw["wall_w"], "gpu_w": pw["gpu_w"], "cpu_w": pw["cpu_w"],
+                  "limit_w": cfg["power_crit_w"], "off_cap": off_cap,
+                  "level": _level(pw["wall_w"], cfg["power_warn_w"], cfg["power_crit_w"]),
+                  "hottest_c": pw["hottest_c"], "hottest_label": pw["hottest_label"],
+                  "temp_limit_c": cfg["temp_crit_c"],
+                  "temp_level": _level(pw["hottest_c"], cfg["temp_warn_c"], cfg["temp_crit_c"])},
         "gpus": gpus,
-        "gpu_rate": gpu_rate,
-        "edges": _machine_edges(disk.get("units") or [], nics),
-        "rates": _machine_rates(cpu_pct, ram_used, ram_total, gpu_rate,
-                                disk.get("units") or [], nics),
+        "cables": _machine_cables(groups, nics, [g["index"] for g in gpus]),
+        "rates": _machine_rates(cpu_pct, disk.get("units") or [], groups, nics, gpus, pw,
+                                cfg["power_crit_w"]),
     }
 
 
-def _machine_edges(units: list[dict], nics: list[dict] | None = None) -> list[dict]:
-    """The wire table the browser's pulse loop runs on: one read/write PAIR per storage unit
-    out of the single storage box into RAM, one rx/tx PAIR per physical NIC into the CPU, plus
-    the memory bus and PCIe.
+def _machine_cables(groups: list[dict], nics: list[dict], cards: list[int]) -> list[dict]:
+    """The wire table the browser draws: which two units each cable joins, and which rate each of
+    its wires pulses at. Where a wire runs is the browser's business (the units can be dragged).
 
-    off is PIXELS along a CANONICAL perpendicular that drawEdges derives once per wire and
-    points DOWN when the fan stacks vertically (cards side by side) or RIGHT when it stacks
-    horizontally (cards stacked) - i.e. along reading order. It is applied in true pixel space
-    (the viewBox is anisotropic, 1% width by 1% height, and an offset taken there was forty
-    pixels on a vertical wire). Because the axis no longer comes from an edge's travel
-    direction, a positive off means the same physical direction for a read and its write, for
-    every arrangement: reversed wires no longer flip their sign, and dragging storage to the
-    other side of RAM no longer turns the fan upside down.
+    A cable that counts bytes in each direction has two wires, in (green) and out (purple), and a
+    name. The memory bus and PCIe have one, because nothing counts either link: they pulse at the
+    destination's busyness, PCIe per card so a model split across two cards shows which one is
+    working. Power has one wire each to the two things whose watts are measured."""
+    def pair(a: str, b: str, name: str, words: str, i: str, o: str, key: str) -> dict:
+        return {"a": a, "b": b, "name": name, "words": words,
+                "wires": [{"rate": f"{i}:{key}", "color": "read"},
+                          {"rate": f"{o}:{key}", "color": "write", "back": True}]}
 
-    The wires are bundled as CABLES: each unit's read AND write run down one side of the
-    centre line - one array before it, the next after it - with each cable's INBOUND wire FIRST
-    in reading order, so the fan scans md0 read, md0 write, md1 read, md1 write top-to-bottom
-    (or left-to-right when the two cards are stacked). Mirroring the cables, which is what this
-    did first, reversed the internal order of whichever cable was mirrored: write, read, read,
-    write. Each cable's ONE label sits BETWEEN its two wires (loff) and at its own point along
-    the bus (lp): a pill is sixty-odd pixels wide while lanes are a couple of dozen pixels apart,
-    so a word placed on its own wire prints over the neighbouring cable's word. drawEdges clamps
-    every lane to what both cards can receive, which is why these numbers are free to be generous.
+    def single(a: str, b: str, rate: str, color: str, **kw) -> dict:
+        return {"a": a, "b": b, "name": "", "wires": [{"rate": rate, "color": color}], **kw}
 
-    The NIC's cables are the same construction between it and the CPU, and the same colours: rx
-    green like a read, tx purple like a write. A NIC really does have a read and a write - bytes
-    in and bytes out, each counted on its own - so inventing a separate hue for it would teach
-    one meaning to two colours and one colour to two meanings.
-    kind says which node's fan a cable belongs to, because the markup draws one loop per fan."""
-    def lanes(i: int) -> tuple[int, int, int]:
-        inner = 12 + 32 * (i // 2)      # this cable's near lane; further cables stack outward...
-        outer = inner + 16              # ...two lines per cable, inbound first
-        if i % 2 == 0:                  # even cables run before the centre line...
-            return -outer, -inner, -(inner + 8)
-        return inner, outer, inner + 8  # ...odd ones after it, inbound first either way
-
-    edges = []
-    for i, u in enumerate(units):
-        r_off, w_off, mid = lanes(i)
-        name = u["name"]
-        edges.append({"a": "disk", "b": "ram", "id": f"e-disk-r{i}", "off": r_off, "kind": "disk",
-                      "loff": mid,                          # the name sits between its wires
-                      "color": "#34d399", "rate": f"r:{name}", "wl": f"wl-r{i}",
-                      "label": f"{name} read/write", "lp": round(min(0.9, 0.3 + 0.2 * i), 2)})
-        edges.append({"a": "ram", "b": "disk", "id": f"e-disk-w{i}", "kind": "disk",
-                      "off": w_off,                         # the write follows its read
-                      "color": "#a78bfa", "rate": f"w:{name}", "wl": "",
-                      "label": f"{name} read/write"})
-    for i, n in enumerate(nics or []):
-        rx_off, tx_off, mid = lanes(i)
-        nic = n["name"]
-        edges.append({"a": "net", "b": "cpu", "id": f"e-net-rx{i}", "off": rx_off, "kind": "net",
-                      "loff": mid, "color": "#34d399", "rate": f"rx:{nic}", "wl": f"wl-nx{i}",
-                      # A NIC's pair usually runs between cards that nearly touch, so its word
-                      # sits at the middle of the visible run rather than near one end; several
-                      # NICs still stagger so their words never share a pixel.
-                      "label": f"{nic} rx/tx", "lp": round(min(0.9, 0.5 + 0.2 * i), 2)})
-        edges.append({"a": "cpu", "b": "net", "id": f"e-net-tx{i}", "off": tx_off, "kind": "net",
-                      "color": "#a78bfa", "rate": f"tx:{nic}", "wl": "",
-                      "label": f"{nic} rx/tx"})
-    edges.append({"a": "ram", "b": "cpu", "id": "e-ram-cpu", "off": 0, "kind": "bus",
-                  "color": "#fbbf24", "rate": "cpu"})
-    edges.append({"a": "ram", "b": "gpu", "id": "e-ram-gpu", "off": 0, "kind": "pcie",
-                  "color": "#38bdf8", "rate": "gpu"})
-    return edges
+    return [
+        *[pair("disk", "ram", g["name"], "r/w", "r", "w", g["name"]) for g in groups],
+        # One NIC is already named on its unit; several have to say which cable is whose.
+        *[pair("net", "cpu", n["name"] if len(nics) > 1 else "", "in/out", "rx", "tx", n["name"])
+          for n in nics],
+        single("ram", "cpu", "cpu", "bus"),
+        *[single("ram", "gpu", f"gpu:{i}", "pcie", card=i) for i in cards],
+        single("power", "cpu", "power:cpu", "power"),
+        *([single("power", "gpu", "power:gpu", "power", card=cards[-1])] if cards else []),
+    ]
 
 
-def _machine_rates(cpu_pct: float, ram_used: float, ram_total: float, gpu_rate: float,
-                   units: list[dict], nics: list[dict] | None = None) -> dict:
-    """What each wire and the storage glow pulse at. Each storage wire pulses at its own
-    unit's directional traffic (/proc/diskstats is directional, so the wires are); the
-    storage box's glow beats at its BUSIEST array, and the bus and PCIe wires pulse at the
-    destination's busyness, which is all /proc has for them. 500 MB/s and 2000 iops are the
-    reference ceilings per unit.
+def _machine_rates(cpu_pct: float, units: list[dict], groups: list[dict], nics: list[dict],
+                   gpus: list[dict], pw: dict, limit_w: float) -> dict:
+    """What each wire pulses at and each unit's glow breathes at, 0 to 1.
 
-    The storage wires keep a slow floor: an idle array's wire still trickles, because a
-    mounted unit whose wire is silent reads as a broken connection - above the floor the
-    wire is the unit's own traffic and nothing borrowed. The network wires deliberately do
-    NOT: a link with nothing on it really is still, and unlike a mounted disk it says so in
-    its own nameplate (the card shows the negotiated speed, so an unplugged cable and an idle
-    one are distinguishable without inventing motion). Each pulses at its share of its OWN
-    negotiated capacity - 1 Gb/s saturates at 125 MB/s - so the same number means a different
-    thing on a 1 Gb/s NIC than it would on a 10G one. The glows stay honest: at rest they hold
-    still rather than beat on borrowed motion."""
-    rates = {
-        "cpu": min(1.0, cpu_pct / 100.0),
-        "ram": min(1.0, ram_used / ram_total) if ram_total else 0.0,
-        "gpu": gpu_rate,
-    }
-    glow = 0.0
-    for u in units:
-        rates[f"r:{u['name']}"] = max(0.06, min(1.0, u["read_mbps"] / 500.0))
-        rates[f"w:{u['name']}"] = max(0.06, min(1.0, u["write_mbps"] / 500.0))
-        glow = max(glow, min(1.0, max(u["read_mbps"] / 500.0, u["iops"] / 2000.0)))
-    rates["disk"] = glow
-    net_glow = 0.0
-    for n in nics or []:
-        # Capacity comes from the link itself when it is up; a NIC that has not negotiated
-        # anything is idle by definition, so its wires hold still at zero rather than using a
-        # guessed ceiling. Megabits/s negotiate, bytes move: divide by 8.
-        cap_mbps = n["speed_mbps"] / 8.0 if n["speed_mbps"] else 0.0
-        for key, val in ((f"rx:{n['name']}", n["rx_mbps"]), (f"tx:{n['name']}", n["tx_mbps"])):
-            rates[key] = min(1.0, val / cap_mbps) if cap_mbps else 0.0
-        net_glow = max(net_glow, rates[f"rx:{n['name']}"], rates[f"tx:{n['name']}"])
-    rates["net"] = net_glow
+    Storage wires pulse at their own directional traffic against 500 MB/s, a bundle at its
+    busiest disk, above a slow floor: a mounted disk whose wire is silent reads as a broken
+    connection. The network wires get no floor, because an idle link says so in its own
+    nameplate; each pulses at its share of its OWN negotiated speed. The power wires are watts
+    against the box's own power limit, so the two compare with each other. The units' glows are
+    never floored: at rest they rest."""
+    def frac(v: float, top: float) -> float:
+        return min(1.0, max(0.0, v / top)) if top else 0.0
+
+    by_name = {u["name"]: u for u in units}
+    rates = {"cpu": frac(cpu_pct, 100.0),
+             "gpu": max((frac(g["util"], 100.0) for g in gpus), default=0.0),
+             "power:gpu": frac(pw["gpu_w"], limit_w),
+             "power:cpu": frac(pw["cpu_w"] or 0.0, limit_w),
+             "power": frac(pw["wall_w"], limit_w)}
+    for g in gpus:
+        rates[f"gpu:{g['index']}"] = frac(g["util"], 100.0)
+    for g in groups:
+        for key, field in (("r", "read_mbps"), ("w", "write_mbps")):
+            busiest = max((by_name[d][field] for d in g["devices"]), default=0.0)
+            rates[f"{key}:{g['name']}"] = max(0.06, frac(busiest, 500.0))
+    # Writes count here too: a disk being filled by a download is working as hard as one read.
+    rates["disk"] = max((max(frac(u["read_mbps"], 500.0), frac(u["write_mbps"], 500.0),
+                             frac(u["iops"], 2000.0)) for u in units), default=0.0)
+    rates["net"] = 0.0
+    for n in nics:
+        # Megabits negotiate, bytes move: divide by 8. No link, no ceiling, no pulse.
+        for key, field in (("rx", "rx_mbps"), ("tx", "tx_mbps")):
+            r = frac(n[field], n["speed_mbps"] / 8.0)
+            rates[f"{key}:{n['name']}"] = r
+            rates["net"] = max(rates["net"], r)
+    # RAM's occupancy hardly moves, so its glow follows what is moving through it instead.
+    rates["ram"] = max(rates["disk"], 0.6 * rates["cpu"], 0.6 * rates["gpu"])
     return rates
 
 

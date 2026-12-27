@@ -135,14 +135,15 @@ floor is 210 W.
 
 ## The machine diagram's wires, and what no counter answers
 
-THE MACHINE draws a wire only where a counter exists. What each one actually reads:
+What each wire on the Overview's machine diagram pulses at, and the counter behind it where there is one:
 
 | Wire | Counter | Directional? |
 | --- | --- | --- |
 | storage ⇄ RAM | `/proc/diskstats` sectors read/written per unit | yes — two wires, read green and write purple, each pulsing at its own traffic |
 | NIC ⇄ CPU | `<host sysfs>/class/net/<nic>/statistics/{rx,tx}_bytes` | yes — rx green, tx purple like the storage wires; the card names the negotiated speed so an idle cable and an unplugged one are distinguishable |
 | RAM → CPU | nothing | the memory bus is not counted anywhere. The wire pulses at **CPU load**, which is as close as `/proc` gets |
-| RAM → GPU | nothing | no vendor tool counts PCIe bytes. The wire pulses at **GPU compute utilisation** |
+| RAM → each GPU | nothing | no vendor tool counts PCIe bytes. Each card's wire pulses at **that card's compute utilisation** |
+| power → CPU, GPU | the host sensor publisher's package and board watts | one way. The wires pulse at watts against the power limit in the alert settings |
 
 Why the two one-way wires cannot be better than that, measured on this box:
 
@@ -158,8 +159,12 @@ Why the two one-way wires cannot be better than that, measured on this box:
   mostly never crosses that link to begin with, so a byte counter there would read near zero even
   with the cards flat out.
 * **`mem_busy_percent` is not PCIe.** It is the card's own memory controller — GPU to its VRAM
-  chips — and it rides the GPU card as "vram busy N%" for exactly that reason. `gpu_busy_percent`
+  chips — and it rides the GPU tile as "vram busy N%" for exactly that reason. `gpu_busy_percent`
   counts compute units, `mem_busy_percent` the VRAM link, and neither says anything about the host.
 
-So RAM⇄CPU and RAM⇄GPU stay single wires pulsing at the destination's busyness, and the honest
-claim is printed where each number appears instead of on the wire.
+So RAM→CPU and RAM→GPU stay single wires pulsing at the destination's busyness, and the diagram's
+key says so on hover.
+
+More than three storage units are bundled into one cable per type (nvme, sd, md): eight cables
+between two units cannot be told apart. A bundle pulses at its busiest disk, and hovering its row
+lists each disk.
