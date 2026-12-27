@@ -227,6 +227,8 @@ When a model fits entirely on the GPU there is no offload to trade, so the prese
 
 Long context is selected unless the section already has a saved `ctx-size`. A saved context wins, so opening the panel on a tuned model does not propose undoing it.
 
+**The speed percentages are an ordering hint, not a benchmark.** They come from `_CPU_LAYER_PENALTY`, calibrated on one dense model. They will reliably tell you Fast beats Long context; they will not tell you your tokens per second, and for MoE models they over-estimate the cost of offload. Benchmark before trusting a number.
+
 ## Speculative decoding profiles
 
 A draft head, or repeated text, lets the model guess several tokens and check them in one pass. The panel offers five profiles:
@@ -240,8 +242,6 @@ A draft head, or repeated text, lets the model guess several tokens and check th
 | **N-gram only** | guesses from text already in the prompt, so it needs no draft head |
 
 The three draft profiles need a draft head beside the model or one built into it, and are greyed out otherwise. A wrong guess is wasted work, so a poor match is slower than Off. llama-server logs the real acceptance rate, and the panel shows it once the model has served some requests.
-
-**The speed percentages are an ordering hint, not a benchmark.** They come from `_CPU_LAYER_PENALTY`, calibrated on one dense model. They will reliably tell you Fast beats Long context; they will not tell you your tokens per second, and for MoE models they over-estimate the cost of offload. Benchmark before trusting a number.
 
 ## The prompt cache budget (`cache-ram`)
 
