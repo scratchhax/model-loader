@@ -4,6 +4,7 @@ from __future__ import annotations
 from docker.errors import DockerException
 
 
+from ..utils import container_snapshot
 from .dockerbase import _docker_client
 from .backends import discover_llama_containers
 
@@ -25,11 +26,12 @@ def _gpu_device_container(attrs: dict) -> bool:
     return bool(hc.get("DeviceRequests"))
 
 
-def gpu_holders() -> list[dict]:
+def gpu_holders(fresh: bool = False) -> list[dict]:
     """Every container that was given a GPU: [{name, engine, backend, running, status}].
 
     `engine` is "" for a container that is not a backend at all (chatterbox, comfyui), which
-    the switch still has to stop - they hold VRAM just the same.
+    the switch still has to stop - they hold VRAM just the same. `fresh` lists the containers
+    now instead of reading the shared snapshot: for deciding what to stop, not for a poll.
     """
     client = _docker_client()
     if client is None:
@@ -37,7 +39,7 @@ def gpu_holders() -> list[dict]:
     backends = {d["name"]: str(d.get("engine") or "llama") for d in discover_llama_containers()}
     out: list[dict] = []
     try:
-        containers = client.containers.list(all=True)
+        containers = container_snapshot(client, fresh=fresh)
     except DockerException:
         return []
     for c in containers:
@@ -56,7 +58,7 @@ def gpu_holders() -> list[dict]:
     return out
 
 
-def gpu_engines() -> list[dict]:
+def gpu_engines(fresh: bool = False) -> list[dict]:
     """The engines that have at least one GPU backend: [{engine, names, running}].
 
     `running` means every one of that engine's GPU backends is up, so the switch can render a
@@ -65,7 +67,7 @@ def gpu_engines() -> list[dict]:
     otherwise show as "active" while half of it was down.
     """
     by: dict[str, list[dict]] = {}
-    for row in gpu_holders():
+    for row in gpu_holders(fresh):
         if row["backend"] and row["engine"]:
             by.setdefault(row["engine"], []).append(row)
     return [{"engine": e, "names": [r["name"] for r in rows],

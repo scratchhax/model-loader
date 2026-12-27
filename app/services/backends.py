@@ -11,7 +11,7 @@ import httpx
 from docker.errors import DockerException, NotFound
 
 from ..config import settings
-from ..utils import container_env
+from ..utils import container_env, container_snapshot, forget_containers
 
 from .dockerbase import _docker_client
 from .hotpath import _http
@@ -423,6 +423,7 @@ def discover_llama_containers() -> list[dict]:
 def invalidate_discovery() -> None:
     global _discover_cache
     _discover_cache = None
+    forget_containers()
 
 
 def _image_name(c) -> str:
@@ -439,13 +440,33 @@ def _image_name(c) -> str:
         return ""
 
 
+# An image's tags barely ever change, and asking is another inspect the hero made for every
+# backend twice a second. Kept by image id, so a container on a new image is asked about at once;
+# the minute is for a tag that moved to a newer image while the container stayed on this one.
+_IMAGE_TAG_TTL_S = 60.0
+_image_tags: dict[str, tuple[float, str]] = {}
+
+
+def _image_tag(c) -> str:
+    """The tag of the image a container runs, or its short id once the tag has moved on."""
+    key = str((c.attrs or {}).get("Image") or "")
+    hit = _image_tags.get(key) if key else None
+    if hit and time.monotonic() - hit[0] < _IMAGE_TAG_TTL_S:
+        return hit[1]
+    img = c.image
+    tag = (img.tags or [img.short_id])[0]
+    if key:
+        _image_tags[key] = (time.monotonic(), tag)
+    return tag
+
+
 def _discover_llama_containers() -> list[dict]:
     client = _docker_client()
     if client is None:
         return []
     out: list[dict] = []
     try:
-        containers = client.containers.list(all=True)
+        containers = container_snapshot(client)
     except DockerException:
         return []
     for c in containers:
@@ -784,7 +805,7 @@ def _snapshot_backends_sync() -> tuple[list[LlamaBackend], list[tuple[int, str, 
             c = client.containers.get(name)
             b.found = True
             b.status = c.status
-            b.image = (c.image.tags or [c.image.short_id])[0]
+            b.image = _image_tag(c)
             b.short_id = c.short_id
             attrs = c.attrs or {}
             state = (attrs.get("State") or {})

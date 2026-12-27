@@ -6,7 +6,7 @@ import threading
 import time
 
 import docker
-from docker.errors import DockerException
+from docker.errors import DockerException, NotFound
 
 
 def human_bytes(n: float) -> str:
@@ -83,6 +83,55 @@ def docker_client() -> "docker.DockerClient | None":
         except DockerException:
             _DOCKER_CLIENT = None
         return _DOCKER_CLIENT
+
+
+# One picture of the containers, shared by every poll. Docker's LIST call is the expensive one:
+# with the containerd image store it costs the daemon 100-130 ms of CPU (20 containers, Docker
+# 29), and an open Overview plus a status page asked for it several times a second, which kept
+# dockerd and containerd near two whole cores. Inspecting one container by id is nearly free, so
+# the list only runs to find containers that are new, and state comes from inspecting each.
+_CONTAINER_LIST_TTL_S = 10.0
+_CONTAINER_STATE_TTL_S = 1.0
+_containers: "tuple[object, float, float, list] | None" = None   # (client, listed, refreshed, rows)
+_containers_lock = threading.Lock()
+
+
+def container_snapshot(client, fresh: bool = False) -> list:
+    """Every container, running or not, as the SDK's own objects. Treat them as read-only.
+
+    State is at most _CONTAINER_STATE_TTL_S old. A container created since the last list shows
+    up within _CONTAINER_LIST_TTL_S; one that was removed (or recreated, which is a removal)
+    forces a new list at once. `fresh` lists now: for a decision to stop or start something,
+    never for a poll. Raises what the SDK raises when docker cannot be reached.
+    """
+    global _containers
+    with _containers_lock:
+        now = time.monotonic()
+        hit = _containers if _containers and _containers[0] is client else None
+        if hit and not fresh:
+            _, listed, refreshed, rows = hit
+            if now - refreshed < _CONTAINER_STATE_TTL_S:
+                return list(rows)
+            if now - listed < _CONTAINER_LIST_TTL_S:
+                try:
+                    for c in rows:
+                        c.reload()
+                    _containers = (client, listed, time.monotonic(), rows)
+                    return list(rows)
+                except NotFound:
+                    pass
+        _containers = None
+        rows = client.containers.list(all=True)
+        done = time.monotonic()
+        _containers = (client, done, done, rows)
+        return list(rows)
+
+
+def forget_containers() -> None:
+    """The next container_snapshot() lists again. Called after this app starts or stops one."""
+    global _containers
+    with _containers_lock:
+        _containers = None
 
 
 def timed_shell(cmd: str, seconds: int = 5) -> list[str]:

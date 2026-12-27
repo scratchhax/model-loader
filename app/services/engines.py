@@ -184,7 +184,7 @@ def activate_engine(engine: str, soft: bool = False, share: bool = False) -> tup
     for llama) - and the fit table has already been sized against the remaining cards, so
     the start is not a gamble.
     """
-    engines = {e["engine"]: e for e in gpu_engines()}
+    engines = {e["engine"]: e for e in gpu_engines(fresh=True)}
     if engine not in engines:
         return False, f"no GPU backend of engine '{engine}'"
     # An engine that pins most of the RAM cannot start beside a parked one (a parked Strata keeps
@@ -198,7 +198,7 @@ def activate_engine(engine: str, soft: bool = False, share: bool = False) -> tup
 
     targets = set(engines[engine]["names"])
     live = _vram_by_container()
-    holders = {r["name"]: r for r in gpu_holders()}
+    holders = {r["name"]: r for r in gpu_holders(fresh=True)}
     others = []
     skipped = []
     shared = []

@@ -49,7 +49,7 @@ from pathlib import Path
 from docker.errors import DockerException
 
 from .hw import host_sensors
-from .utils import docker_client, timed_shell
+from .utils import container_snapshot, docker_client, forget_containers, timed_shell
 
 _KFD_PROC = Path("/sys/class/kfd/kfd/proc")
 _KFD_NODES = Path("/sys/class/kfd/kfd/topology/nodes")
@@ -601,7 +601,7 @@ def gpu_capable_containers(backend_names=()) -> list[dict]:
     if client is None:
         return []
     try:
-        containers = client.containers.list(all=True)
+        containers = container_snapshot(client)
     except (DockerException, OSError):
         return []
     for c in containers:
@@ -661,4 +661,6 @@ def set_container_running(name: str, start: bool) -> tuple[bool, str]:
         return True, f"{name} stopped and its VRAM released"
     except (DockerException, OSError) as e:
         return False, f"{name}: {e}"
+    finally:
+        forget_containers()
 
