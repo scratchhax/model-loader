@@ -156,7 +156,7 @@ def index() -> dict:
     """What is here, so a client can discover it without reading the source."""
     return {"version": API_VERSION, "endpoints": [
         "/api/v1/status", "/api/v1/hero", "/api/v1/cards", "/api/v1/strip", "/api/v1/box",
-        "/api/v1/series", "/api/v1/router?range=24h|7d|30d|90d|1y|all", "/api/v1/energy",
+        "/api/v1/machine", "/api/v1/series", "/api/v1/router?range=24h|7d|30d|90d|1y|all", "/api/v1/energy",
         "/api/v1/containers",
         "/api/v1/downloads", "/api/v1/models",
         "/api/v1/updates",
@@ -193,6 +193,16 @@ async def strip() -> dict:
 @router.get("/box")
 async def box() -> dict:
     return await asyncio.to_thread(_box)
+
+
+@router.get("/machine")
+async def machine() -> dict:
+    """The machine diagram's feed: every unit's readings, the cables between them and the 0 to 1
+    rate each wire pulses at. Rates are measured since the previous call by anyone, so poll it
+    about once a second, as the Overview does."""
+    d = await overview.machine_data()
+    return jsonable({**d, "version": API_VERSION,
+                     "gpus": [{k: v for k, v in g.items() if k != "chips_html"} for g in d["gpus"]]})
 
 
 @router.get("/series")

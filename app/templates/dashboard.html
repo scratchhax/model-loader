@@ -59,12 +59,10 @@
 </script>
 
 {# ---------------- the machine: one diagram for the whole box ---------------- #}
-{# The per-GPU panels this replaced were two boxes of ring gauges and tenant rows; the
-   diagram says the same things about CPU, RAM, GPU and disk in one screen, with the
-   utilisation as motion. Loaded once - the panel's own script polls /machine/data, so
-   nothing here is swapped by HTMX and the pulse dots never restart. #}
+{# Loaded once: the panel's own script polls /machine/data and patches it, so HTMX never swaps it
+   and its pulses never restart. The placeholder is the panel's height with two cards. #}
 <div class="mt-4" hx-get="/machine" hx-trigger="load" hx-swap="innerHTML">
-  <div class="flex min-h-[19rem] items-center justify-center rounded-2xl border border-slate-200 text-[11px] text-slate-500 dark:border-slate-800">reading the machine…</div>
+  <div class="flex min-h-[31rem] items-center justify-center rounded-2xl border border-slate-200 text-[11px] text-slate-500 dark:border-slate-800">reading the machine…</div>
 </div>
 
 {# ---------------- the cards' remainder: switches, stopped tenants, engine row ---------------- #}

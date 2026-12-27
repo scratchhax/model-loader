@@ -1,592 +1,617 @@
 {% from "_icons.html" import icon %}
 {#
-  THE MACHINE - the box as one diagram instead of one panel per GPU.
+  THE MACHINE - the box drawn as its parts, joined by wires that pulse at the traffic or load
+  going down them: storage and network on the left, RAM, CPU and power down the middle, one tile
+  per card on the right, so no wire has to pass behind a unit it does not serve.
 
-  The units as nodes: CPU, RAM, GPU (both cards inside the one node, each with its
-  utilisation bar, VRAM bar and a chip per tenant) and ONE storage box for the whole box's
-  storage - every mounted whole-disk array listed inside it, read green over write purple,
-  because the diagram answers "what is the machine doing", not "what is the models dir
-  doing". Each storage unit's story is told by its OWN cable leaving that box into RAM - a
-  read (in) and its writeback running side by side down ONE side of the bus, one array per
-  side - so the fan of wires carries the per-unit detail while the box
-  stays a single card to place; NETWORK is the box's physical NICs wired into the CPU, rx in
-  and tx out; RAM to CPU (the memory bus) and RAM to GPU (PCIe) close the set. Only the storage
-  and network cables carry measured bytes - /proc/diskstats and the NIC counters are directional.
-  The memory-bus and PCIe wires pulse at the DESTINATION's busyness because nothing on this box
-  measures either link: there is no per-direction DRAM counter without perf uncore events, and
-  neither rocm-smi nor sysfs reports PCIe traffic (mem_busy_percent is the card's own VRAM
-  controller, which is why it sits on the GPU card rather than on its wire). Energy pulses travel those paths, and each node's glow beats faster as its
-  utilisation rises - the storage box's at its BUSIEST array. The rates follow the data:
-  each storage wire pair pulses at its own unit's directional traffic (/proc/diskstats is
-  directional, so the wires are, and each cable names itself between its two wires - one word
-  for the pair, the r green and the w purple like the lines they name), above a slow floor so
-  an idle array's wire never reads as broken. The bus and PCIe
-  wires pulse at the destination's busyness, which is all /proc has for them - an idle CPU
-  or GPU visibly stops receiving. The old per-card panels' sparklines and tenant rows live
-  on the Engines pages now.
+  WHAT A WIRE MEANS. Storage and network wires carry measured bytes (/proc/diskstats, the NIC
+  counters), one wire each way. The memory bus and PCIe are measured by nothing on the box, so
+  those wires pulse at how busy the unit at the far end is, PCIe once per card. Power wires pulse
+  at measured watts against the box's own limit.
 
-  The colours are one vocabulary: a READ is green and a WRITE is purple, on the wires that
-  carry them and in the words on the cards (the disk node's read/write, RAM's page-cache
-  read/write) AND on the network cable, where inbound is green and outbound is purple - a NIC
-  has a real read and a real write, each counted separately, so it gets the same two colours for
-  the same two meanings; the memory bus to CPU is amber and the PCIe wire to the GPU sky, which
-  name a fabric rather than a direction. A dot's colour and the
-  label it describes are always the same colour.
+  COLOUR is one vocabulary: green is bytes read or received, purple is bytes written or sent,
+  amber is the memory bus, sky is PCIe, white is electricity. Loads and bars use the heat ramp;
+  tenants keep their kind's colour (_kinds.html).
 
-  The units are MOVEABLE: grab one and drag, the wires follow (every path is recomputed
-  from the live node centres each frame, so a wire always meets the card it serves), and
-  the arrangement survives a reload in localStorage. The defaults read the orientation:
-  a left-to-right fan on a widescreen, a column on a portrait monitor - the dashboard
-  lives on both, and four cards side by side collide on the tall one.
+  NOTHING RESIZES. Every unit has a fixed size in the layout (places() below) and every line of
+  text in it is one line with its room reserved, so a poll changes numbers and never the page.
+  A phone gets two columns over a full-width GPU unit, without dragging.
 
-  The stage is a FIXED SIZE - 18rem on a widescreen, 27rem in the portrait column - and
-  nothing resizes it: a fit that runs on load races the stylesheet and rescales the diagram
-  onto geometry that was never there, and a fit that follows the cards makes the whole box
-  breathe. Dragging clamps each card wholly INSIDE the stage instead, so the fixed box
-  always holds the whole arrangement.
+  MOTION. Everything runs on _live.html's frame loop (window.mlLive), linearly over one poll, and
+  nothing blinks: a pulse leaves from under one unit and lands under another, and a unit's glow
+  breathes faster the harder it works. prefers-reduced-motion stops the pulses and the breathing.
 
-  The cards are near-opaque and the WIRES AND PULSES RIDE BENEATH THEM (the labels ride on
-  top at z-30): a wire that ran above the cards lay across their faces and died on them,
-  and its visible endpoint was a stroke on a card rather than a connection. Beneath them the
-  cards hide each wire's inner half, so a wire reads as plugging into the card's OUTER edge,
-  and the pulse dots emerge from the edge with it. The labels stay topmost: a wire's word
-  must never hide under a box - or a wire - it describes.
-
-  Nothing here changes size with its own text: every unit's sub line reserves the same two
-  lines (line-clamp-2 at a fixed height), because the readings wrap - a models disk's nine
-  device total runs two lines where an idle box's is one, and the strata arena note comes
-  and goes with the container. The stage is a fixed size and dragged cards are clamped
-  inside it, so nothing in the box breathes on a poll.
-
-  Mechanics: rendered once on page load (the dashboard fetches it with hx-trigger="load"),
-  then a small script polls /machine/data every second and patches the numbers, bar widths
-  and chips in place, and moves the pulse dots on requestAnimationFrame - so the dots never
-  restart under an HTMX swap, because there is no swap. Under prefers-reduced-motion the
-  dots and the beats stand still and the numbers keep updating.
+  The server sends the skeleton and the first reading; after that the script polls /machine/data
+  and patches it, so HTMX never swaps this and nothing restarts. The units can be dragged; the
+  arrangement is kept in localStorage and "reset layout" puts it back.
 #}
+{% macro unit(key, name, ic) -%}
+<div class="mc-unit" data-u="{{ key }}" id="machine-unit-{{ key }}">
+  <i class="mc-beat"></i>
+  <div class="mc-head">{{ icon(ic, 12) }}<span>{{ name }}</span><span class="mc-side" data-m="{{ key }}-side"></span></div>
+  {{ caller() }}
+</div>
+{%- endmacro %}
 <div id="machine-panel"
      class="rounded-2xl border border-slate-200 dark:border-slate-800 ml-glass px-5 py-4 text-slate-800 dark:text-slate-200">
-  <div class="flex items-baseline justify-between gap-3">
+  <div class="mb-3 flex h-5 items-center gap-3">
     <h2 class="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500 dark:text-slate-400">The machine</h2>
-    <span class="hidden text-[10px] text-slate-400 dark:text-slate-500 md:inline"
-          title="Pulses travel each connection at the rate flowing into that unit: CPU load, RAM in use, GPU compute, each disk's own read/write traffic, and each NIC's in/out share of its own link speed. Storage and network are measured bytes; the memory-bus and PCIe wires show the destination's busyness, the only thing /proc can answer there. Drag a unit to rearrange the diagram; it stays where you put it.">
-      pulses into a unit at its own utilisation · drag a unit to rearrange</span>
-  </div>
-
-  <div id="machine-stage" class="relative mt-2 h-[18rem]">
-    <svg class="pointer-events-none absolute inset-0 h-full w-full" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-      {# The d attributes are the widescreen defaults so a first paint without JS still shows
-         the wiring; the script recomputes every path from the node centres on its first frame.
-         Each wire is stroked in its own colour - the read wire green, the write wire purple,
-         the memory bus amber, PCIe sky - so a wire says what it is even with no pulses on it. #}
-      {% for e in edges if e.kind == "disk" and e.wl %}
-      {# The first-paint fallback mirrors the real bundling: one cable per array, even arrays
-         above the centre line and odd below, every cable's read BEFORE its write. wl is what
-         picks one wire per cable - it rides the inbound one, so iterating cables this way keeps
-         the path ids one-per-cable instead of drawing every wire twice. #}
-      {% set above = loop.index0 % 2 == 0 %}
-      <path id="e-disk-r{{ loop.index0 }}" class="machine-edge" style="stroke: rgb(16 185 129 / .55);" d="M 10,{{ 42 if above else 56 }} L 34,{{ 42 if above else 56 }}"/>
-      <path id="e-disk-w{{ loop.index0 }}" class="machine-edge" style="stroke: rgb(139 92 246 / .55);" d="M 34,{{ 48 if above else 62 }} L 10,{{ 48 if above else 62 }}"/>
-      {% endfor %}
-      {% for e in edges if e.kind == "net" and e.wl %}
-      {# The NIC's pair is bundled and coloured exactly like a storage cable: rx (bytes in) green
-         and nearer the centre line, tx (bytes out) purple after it, left-to-right when the pair
-         stacks - one vocabulary for one meaning, wherever bytes move. #}
-      {% set left = loop.index0 % 2 == 0 %}
-      <path id="e-net-rx{{ loop.index0 }}" class="machine-edge" style="stroke: rgb(16 185 129 / .55);" d="M {{ 44 if left else 56 }},76 L {{ 44 if left else 56 }},30"/>
-      <path id="e-net-tx{{ loop.index0 }}" class="machine-edge" style="stroke: rgb(139 92 246 / .55);" d="M {{ 48 if left else 60 }},76 L {{ 48 if left else 60 }},30"/>
-      {% endfor %}
-      <path id="e-ram-cpu"  class="machine-edge" style="stroke: rgb(245 158 11 / .5);" d="M 34,52 L 52,30"/>
-      <path id="e-ram-gpu"  class="machine-edge" style="stroke: rgb(14 165 233 / .5);" d="M 34,52 L 80,58"/>
-    </svg>
-    <div id="machine-pulses" class="pointer-events-none absolute inset-0"></div>
-    {# Each storage CABLE labels itself, between its two wires, in the cable's own colours and
-       with the unit's name: the pairing of wires and word is painted on the wires, not
-       inferred from a card. One word per pair - "md0 r/w", the r green and the w purple like
-       the lines they name - because two wordy pills cannot fit in the couple of dozen pixels
-       between one array's lanes. wl marks the wire that carries a cable's word - the inbound
-       one, rx on the NIC and read on an array - so each cable is painted once. Topmost layer:
-       the word must never hide under a card - or a wire - it describes. #}
-    <div class="pointer-events-none absolute inset-0 z-30">
-      {% for e in edges if e.kind == "disk" and e.wl %}
-      <div id="wl-r{{ loop.index0 }}"
-           class="absolute -translate-x-1/2 -translate-y-1/2 rounded-full bg-slate-50 px-1.5 text-[9px] font-semibold whitespace-nowrap tabular-nums text-slate-600 dark:bg-slate-950 dark:text-slate-300">{{ e.rate[2:] }} <span class="text-emerald-600 dark:text-emerald-400">r</span>/<span class="text-violet-600 dark:text-violet-400">w</span></div>
-      {% endfor %}
-      {% for e in edges if e.kind == "net" and e.wl %}
-      <div id="wl-nx{{ loop.index0 }}"
-           class="absolute -translate-x-1/2 -translate-y-1/2 rounded-full bg-slate-50 px-1.5 text-[9px] font-semibold whitespace-nowrap tabular-nums text-slate-600 dark:bg-slate-950 dark:text-slate-300">{{ e.rate[3:] }} <span class="text-emerald-600 dark:text-emerald-400">in</span>/<span class="text-violet-600 dark:text-violet-400">out</span></div>
-      {% endfor %}
-    </div>
-
-  {# The wire table, rendered once as JSON: the browser's pulse loop builds its edges from
-     exactly these, so the markup's wires and the script's wires can never disagree about
-     what exists or which rate feeds it. #}
-  <script type="application/json" id="machine-edges">{{ {"edges": edges} | tojson }}</script>
-
-    {# ---- STORAGE: one box for every mounted array. The per-unit story is told by the
-         wire pairs leaving it - each array's own read/write pair into RAM - not by one
-         card per array, which multiplied the things that have to be placed. ---- #}
-    <div class="machine-unit" id="machine-unit-disk" style="left: 10%; top: 52%;">
-      <div id="machine-node-disk" class="machine-card machine-beat w-44 px-3 py-2 sm:w-48"
-           style="--ml-node-glow: rgba(16,185,129,.45);">
-        <div class="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500 dark:text-slate-400">
-          {{ icon('hard-drive', 11) }} Storage
-        </div>
-        <div id="machine-disk-num" class="mt-0.5 font-mono text-lg font-semibold tabular-nums text-slate-900 dark:text-slate-100">{{ disk.num }}</div>
-        <div id="machine-disk-sub" class="line-clamp-2 h-[2.75em] text-[10px] leading-snug tabular-nums text-slate-500 dark:text-slate-400">{{ disk.sub | safe }}</div>
-      </div>
-    </div>
-
-    {# ---- RAM ---- #}
-    <div class="machine-unit" id="machine-unit-ram" style="left: 34%; top: 52%;">
-      <div id="machine-node-ram" class="machine-card machine-beat w-48 px-3 py-2 sm:w-52"
-           style="--ml-node-glow: rgba(167,139,250,.45);">
-        <div class="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500 dark:text-slate-400">
-          {{ icon('memory-stick', 11) }} RAM
-        </div>
-        <div id="machine-ram-num" class="mt-0.5 font-mono text-lg font-semibold tabular-nums text-slate-900 dark:text-slate-100">{{ ram.num }}</div>
-        <div id="machine-ram-sub" class="line-clamp-2 h-[2.75em] text-[10px] leading-snug tabular-nums text-slate-500 dark:text-slate-400">{{ ram.sub | safe }}</div>
-      </div>
-    </div>
-
-    {# ---- CPU ---- #}
-    <div class="machine-unit" id="machine-unit-cpu" style="left: 52%; top: 30%;">
-      <div id="machine-node-cpu" class="machine-card machine-beat w-48 px-3 py-2 sm:w-52"
-           style="--ml-node-glow: rgba(245,158,11,.45);">
-        <div class="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500 dark:text-slate-400">
-          {{ icon('cpu', 11) }} CPU
-        </div>
-        <div id="machine-cpu-num" class="mt-0.5 font-mono text-lg font-semibold tabular-nums text-slate-900 dark:text-slate-100">{{ cpu.num }}</div>
-        <div id="machine-cpu-sub" class="line-clamp-2 h-[2.75em] text-[10px] leading-snug tabular-nums text-slate-500 dark:text-slate-400">{{ cpu.sub | safe }}</div>
-        {# One cell per core, lit on the HEAT ramp - the same stops web.py's heat() and the
-           charts use - so a hot core reads hot here as everywhere else, and the grid says
-           WHICH cores are busy, not just how many. The row count follows the core count and
-           never changes between polls: the grid does not breathe. #}
-        <div id="machine-cpu-cores"
-             class="mt-1.5 grid grid-cols-10 gap-[3px]"
-             title="One cell per core, lit by that core's utilisation since the last sample">
-          {% for c in cpu.cores %}
-          <div id="machine-core-{{ loop.index0 }}" class="h-2 rounded-[2px]"
-               style="background: {{ heat(c / 100) }};"></div>
-          {% endfor %}
-        </div>
-      </div>
-    </div>
-
-    {# ---- NETWORK: the box's physical NICs, wired into the CPU - packets are DMA'd in and
-         handed to the stack there. Containers' veth traffic stays out of it: double-counted on
-         the way through the bridge, and it never crosses this wire. ---- #}
-    <div class="machine-unit" id="machine-unit-net" style="left: 52%; top: 78%;">
-      <div id="machine-node-net" class="machine-card machine-beat w-56 max-w-[62vw] px-3 py-2"
-           style="--ml-node-glow: rgba(14,165,233,.4);">
-        <div class="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500 dark:text-slate-400">
-          {{ icon('network', 11) }} Network
-        </div>
-        <div id="machine-net-num" class="mt-0.5 font-mono text-lg font-semibold tabular-nums text-slate-900 dark:text-slate-100">{{ net.num }}</div>
-        <div id="machine-net-sub" class="line-clamp-2 h-[2.75em] text-[10px] leading-snug tabular-nums text-slate-500 dark:text-slate-400">{{ net.sub | safe }}</div>
-      </div>
-    </div>
-
-    {# ---- GPU: both cards in the one node ---- #}
-    <div class="machine-unit" id="machine-unit-gpu" style="left: 80%; top: 58%;">
-      <div id="machine-node-gpu" class="machine-card machine-beat w-[20rem] max-w-[52vw] px-3 py-2"
-           style="--ml-node-glow: rgba(56,189,248,.45);">
-        <div class="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500 dark:text-slate-400">
-          {{ icon('zap', 11) }} GPU
-        </div>
-        {% for g in gpus %}
-        <div class="mt-2 rounded-lg border border-slate-200/70 dark:border-slate-700/50 bg-white/40 dark:bg-slate-900/30 px-2 py-1.5">
-          <div class="flex items-baseline justify-between gap-2">
-            {# The old panels' identity, kept: the host's card number and the name minus its
-               vendor prefix (both cards on this box share a model name, and only the number
-               says which is which). Thermals ride in one id'd span the poll replaces whole. #}
-            <span class="truncate font-mono text-[10px] text-slate-500 dark:text-slate-400"
-                  title="{{ g.name }}">GPU {{ g.index }} · {{ g.name | replace('NVIDIA GeForce ', '') | replace('AMD Radeon ', '') }}</span>
-            <span id="machine-gpu-{{ g.idx }}-therm"
-                  class="shrink-0 whitespace-nowrap text-[10px] tabular-nums text-slate-400 dark:text-slate-500">{{ g.therm_txt }}</span>
-          </div>
-          <div class="mt-1 flex items-center gap-2" title="compute utilisation, last sample">
-            <div class="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
-              <div id="machine-gpu-{{ g.idx }}-barfill" class="h-full rounded-full transition-all duration-1000 ease-linear"
-                   style="width: {{ g.util }}%; background: {{ g.bar_color }};"></div>
-            </div>
-            <span id="machine-gpu-{{ g.idx }}-num" class="w-9 shrink-0 text-right font-mono text-[11px] tabular-nums text-sky-600 dark:text-sky-400">{{ '%.0f' % g.util }}%</span>
-          </div>
-          <div class="mt-1 flex items-center gap-2" title="VRAM resident">
-            <div class="h-1 w-24 shrink-0 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
-              <div id="machine-gpu-{{ g.idx }}-vbarfill" class="h-full rounded-full bg-sky-500 transition-all duration-1000 ease-linear"
-                   style="width: {{ g.vram_pct }}%;"></div>
-            </div>
-            <span id="machine-gpu-{{ g.idx }}-vram" class="text-[10px] tabular-nums text-sky-600 dark:text-sky-400">{{ g.vram_txt }}</span>
-            <span id="machine-gpu-{{ g.idx }}-mem" title="How busy this card's own memory controller is - GPU to VRAM, not the PCIe path to host RAM"
-                  class="text-[10px] tabular-nums text-slate-400 dark:text-slate-500">{{ g.mem_txt }}</span>
-          </div>
-          <div id="machine-gpu-{{ g.idx }}-chips" class="mt-1.5 flex flex-wrap gap-1">{{ g.chips_html | safe }}</div>
-        </div>
-        {% else %}
-        <div class="mt-2 text-[11px] text-slate-500 dark:text-slate-400">No GPU readings yet.</div>
-        {% endfor %}
-      </div>
+    <button id="machine-reset" type="button" hidden
+            class="rounded border border-slate-300 px-2 py-0.5 text-[10px] text-slate-500 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-400 dark:hover:bg-slate-800">reset layout</button>
+    <div class="mc-key" title="Storage and network wires pulse at measured bytes. Nothing measures the memory bus or PCIe, so those pulse at how busy the CPU or that card is. Power pulses at measured watts. Drag a unit to rearrange the diagram.">
+      <span style="--k: var(--mc-read)">read / in</span><span style="--k: var(--mc-write)">write / out</span>
+      <span style="--k: var(--mc-bus)">memory bus</span><span style="--k: var(--mc-pcie)">PCIe</span>
+      <span style="--k: var(--mc-power)">power</span>
     </div>
   </div>
 
-  <style>
-    .machine-edge { fill: none; stroke: rgb(148 163 184 / 0.5); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
-    .dark .machine-edge { stroke: rgb(100 116 139 / 0.55); }
-    .machine-unit { position: absolute; transform: translate(-50%, -50%); cursor: grab; touch-action: none; }
-    .machine-unit:active { cursor: grabbing; }
-    /* Near-opaque: the wires run to each unit's centre, and with translucent glass every
-       wire showed through the box it connected to. Opaque cards hide the inner half, so a
-       wire reads as meeting the card's edge. The panel around them stays glass. */
-    .machine-card {
-      border-radius: 0.75rem; border: 1px solid rgb(203 213 225);
-      background: rgb(248 250 252 / 0.97); box-shadow: 0 1px 2px rgb(15 23 42 / 0.05);
-    }
-    .dark .machine-card { border-color: rgb(51 65 85); background: rgb(15 23 42 / 0.96); }
-    .machine-dot { position: absolute; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 9999px; }
-    /* The node's glow beats at its utilisation: the script sets the period, and a unit at
-       rest holds its shadow still rather than blinking. */
-    @keyframes machine-beat {
-      0%, 100% { box-shadow: 0 0 0 0 transparent; }
-      50%      { box-shadow: 0 0 16px -2px var(--ml-node-glow); }
-    }
-    .machine-beat { animation: machine-beat 4s ease-in-out infinite; }
-    /* The stage's height lives HERE, not only in Tailwind's h-[18rem]: the fragment's
-       inline script runs the moment the fragment is inserted, and the Tailwind CDN has not
-       styled the DOM yet - the stage measured zero height, every clamp came back null and
-       the cards stayed stacked at their markup defaults. A rule in this block is parsed
-       with the fragment, so the geometry is real when place() runs. */
-    #machine-stage { height: 18rem; }
-    /* The portrait column needs a taller stage than the wide fan; the script picks the
-       layout off the same query, so CSS and JS never disagree about which screen this is. */
-    @media (orientation: portrait) {
-      #machine-stage { height: 27rem; }
-    }
-    @media (prefers-reduced-motion: reduce) {
-      .machine-beat { animation: none; }
-    }
-  </style>
-
-  <script>
-    (function () {
-      var stage = document.getElementById("machine-stage");
-      if (!stage) return;
-      var layer = document.getElementById("machine-pulses");
-      // The wire table and the storage census arrive rendered once, as JSON: the pulse loop
-      // builds its edges from exactly the wires the markup drew, so the two can never
-      // disagree about what exists or which rate feeds it.
-      var MODEL = JSON.parse(document.getElementById("machine-edges").textContent);
-      var UNITS = ["disk", "ram", "cpu", "gpu", "net"];
-      var els = {};
-      UNITS.forEach(function (k) { els[k] = document.getElementById("machine-unit-" + k); });
-
-      // The HEAT ramp (slate idle -> indigo -> violet -> orange at the ceiling): the same
-      // stops web.py's heat() paints the first grid with and _live.html's charts draw from,
-      // so a core's cell here is lit exactly like the ring and line beside it elsewhere.
-      var HEAT = {{ heat_stops | tojson }};
-      function heatColor(f) {
-        f = Math.min(1, Math.max(0, f || 0));
-        for (var i = 1; i < HEAT.length; i++) {
-          var f1 = HEAT[i][0], c1 = HEAT[i][1];
-          if (f <= f1) {
-            var f0 = HEAT[i - 1][0], c0 = HEAT[i - 1][1];
-            var t = (f - f0) / (f1 - f0);
-            return "rgb(" + c0.map(function (v, j) {
-              return Math.round(v + (c1[j] - v) * t);
-            }).join(",") + ")";
-          }
-        }
-        return "rgb(" + HEAT[HEAT.length - 1][1].join(",") + ")";
-      }
-
-      // Each path carries pulses INTO its destination unit. The rate is that unit's own
-      // utilisation - EXCEPT on the storage pairs, where /proc/diskstats is directional and
-      // so the wires are: a unit's read wire pulses at its reads, its write wire at its
-      // writes, above a slow floor so an idle array's wire never reads as broken. Both
-      // wires of a pair carry the SAME perpendicular offset - a reversed edge flips the
-      // offset along its travel direction, so same off means opposite sides; opposite
-      // signs stack the pair on one line. The colours are the labels' colours: a read is
-      // green and a write is purple, on the wires that carry them, in the words on the
-      // cards, and in the wires' own midpoint labels - a dot, a word and a stroke are
-      // never two colours apart.
-      var EDGES = MODEL.edges.map(function (e) {
-        e.path = document.getElementById(e.id);
-        e.wlEl = e.wl ? document.getElementById(e.wl) : null;
-        e.len = 1;
-        e.acc = Math.random();
-        return e;
-      });
-
-      // ---- where the units sit ----
-      var STORE = "ml-machine-pos-v3";   // v1 was the resizing-box era, whose saved tops were
-                                         // re-expressed against a fitted height and crushed the
-                                         // cards; v3 is for the fifth node - an arrangement
-                                         // hand-placed around four cards has no room in it for a
-                                         // fifth, so those sets start over rather than stacking
-                                         // themselves on top of the network card. 
-      var saved = {};
-      try { saved = JSON.parse(localStorage.getItem(STORE) || "{}") || {}; } catch (err) { saved = {}; }
-      // Heal the store: the zero-height era wrote null tops into it, and a null makes
-      // style.top "null%" - the browser drops it and the card silently sits at its markup
-      // default, stacked on its neighbour. Drop the non-finite entries so those cards fall
-      // back to defaultPos instead of half-placing themselves.
-      Object.keys(saved).forEach(function (k) {
-        var p = saved[k];
-        if (!p || !isFinite(p[0]) || !isFinite(p[1])) delete saved[k];
-      });
-      var portrait = window.matchMedia("(orientation: portrait)");
-      var LAYOUTS = {
-        // Widescreen: a bus left to right - storage into RAM, then CPU and GPU hanging off
-        // it. The box is 18rem tall, so the two right-hand cards cannot stack: CPU rides the
-        // bus - high, as far from NETWORK as the stage allows, because that cable's word has to
-        // fit in the run between them rather than on an edge - and GPU takes the far right, the
-        // only place it fits. NETWORK hangs under CPU, where its short vertical pair needs no
-        // lane across the bus.
-        wide:  { disk: [10, 52], ram: [34, 52], cpu: [52, 26], gpu: [80, 58], net: [52, 90] },
-        // Portrait at any width: two columns zig-zagged, because cards side by side collide
-        // on a tall screen. 27rem: left column storage+cpu, right column ram+gpu.
-        stack: { disk: [22, 9], ram: [55, 21], cpu: [24, 48], gpu: [72, 64], net: [28, 88] },
-      };
-      // The box is a FIXED size, so every position is clamped by the card's OWN extents: a
-      // centre never comes closer than half a card to any edge, and the whole card stays
-      // wholly inside the stage. A saved arrangement from an older, resizing box snaps back
-      // into the fixed one on load instead of hanging out of it, and a drag can never push
-      // a card past the edge.
-      function clampPct(el, s, x, y) {
-        var hw = el.offsetWidth / 2, hh = el.offsetHeight / 2;
-        var cx = Math.min(s.width - hw - 4, Math.max(hw + 4, x / 100 * s.width));
-        var cy = Math.min(s.height - hh - 4, Math.max(hh + 4, y / 100 * s.height));
-        return [Math.round(cx / s.width * 1000) / 10,
-                Math.round(cy / s.height * 1000) / 10];
-      }
-      function defaultPos(k) {
-        return (portrait.matches ? LAYOUTS.stack : LAYOUTS.wide)[k];
-      }
-      function place() {
-        var s = stage.getBoundingClientRect();
-        UNITS.forEach(function (k) {
-          var p = saved[k] || defaultPos(k);
-          p = clampPct(els[k], s, Math.min(90, Math.max(8, p[0])),
-                                 Math.min(94, Math.max(3, p[1])));
-          saved[k] = p;
-          els[k].style.left = p[0] + "%";
-          els[k].style.top = p[1] + "%";
-        });
-      }
-      place();
-
-      // ---- orientation ----
-      // The stage's height is CSS's alone: 18rem on a widescreen, 27rem in the portrait
-      // column. No script writes it. A fit that ran here raced the stylesheet - it measured
-      // unstyled cards and rescaled the whole diagram onto geometry that was never there -
-      // and a fit that followed the cards made the box breathe on every poll.
-      function reorient() {
-        place();
-      }
-      if (portrait.addEventListener) portrait.addEventListener("change", reorient);
-      else if (portrait.addListener) portrait.addListener(reorient);   // older Safari
-
-      // ---- dragging: the wires follow because every frame recomputes them ----
-      UNITS.forEach(function (k) {
-        var el = els[k];
-        el.addEventListener("pointerdown", function (ev) {
-          if (ev.target.closest("button")) return;       // the eject button stays a button
-          ev.preventDefault();
-          var s = stage.getBoundingClientRect();
-          var gx = ev.clientX - (s.left + s.width * parseFloat(el.style.left) / 100);
-          var gy = ev.clientY - (s.top + s.height * parseFloat(el.style.top) / 100);
-          el.setPointerCapture(ev.pointerId);
-          var move = function (e2) {
-            var p = clampPct(el, s, (e2.clientX - gx - s.left) / s.width * 100,
-                                   (e2.clientY - gy - s.top) / s.height * 100);
-            saved[k] = p;
-            el.style.left = p[0] + "%";
-            el.style.top = p[1] + "%";
-          };
-          var up = function () {
-            el.removeEventListener("pointermove", move);
-            el.removeEventListener("pointerup", up);
-            el.removeEventListener("pointercancel", up);
-            try { localStorage.setItem(STORE, JSON.stringify(saved)); } catch (err) {}
-          };
-          el.addEventListener("pointermove", move);
-          el.addEventListener("pointerup", up);
-          el.addEventListener("pointercancel", up);
-        });
-      });
-
-      // ---- the wires, from where the cards actually are ----
-      function centre(k) {
-        var s = stage.getBoundingClientRect(), r = els[k].getBoundingClientRect();
-        return { x: ((r.left + r.width / 2 - s.left) / s.width) * 100,
-                 y: ((r.top + r.height / 2 - s.top) / s.height) * 100 };
-      }
-      function halfProj(k, nx, ny) {
-        // How far a card reaches along a unit normal, in pixels: the support radius of an
-        // axis-aligned box. A line running parallel to the two centres at perpendicular
-        // distance d crosses that card exactly when |d| is no greater than this.
-        var el = els[k];
-        return Math.abs(nx) * el.offsetWidth / 2 + Math.abs(ny) * el.offsetHeight / 2;
-      }
-
-      function drawEdges() {
-        // The perpendicular offset is measured in PIXELS, not viewBox units: the viewBox
-        // is anisotropic (one unit is 1% of width on one axis and 1% of height on the
-        // other), so an offset applied there meant 4% of HEIGHT on a horizontal wire but
-        // 4% of WIDTH - fifty, eighty pixels - on a vertical one. With storage stacked
-        // above RAM that flung every fan line past the card's edge and nothing attached;
-        // the direction is taken through the stage rect so an offset is the same real
-        // distance at any angle on any screen.
-        var s = stage.getBoundingClientRect();
-        EDGES.forEach(function (e) {
-          var p = centre(e.a), q = centre(e.b);
-          var dx = (q.x - p.x) / 100 * s.width, dy = (q.y - p.y) / 100 * s.height;
-          var n = Math.sqrt(dx * dx + dy * dy) || 1;
-          var nx = -dy / n, ny = dx / n;                    // unit normal, in pixels
-          // Then CANONICALISED: the normal derived from travel points one way for a wire going
-          // storage->RAM and the other for its reversed partner, so an offset meant different
-          // physical things to the read and the write of one cable, and dragging storage across
-          // RAM turned the whole fan upside down. Reading order decides the direction instead:
-          // DOWN when the fan stacks vertically (cards side by side, however tilted) and RIGHT
-          // when it stacks horizontally (cards stacked). An off then means the same physical
-          // direction to a read and its write in every arrangement, and the fan always scans
-          // md0 read, md0 write, md1 read, md1 write top-to-bottom or left-to-right. Keying on
-          // one axis alone would flip the order the moment the wire tilted past flat.
-          if (Math.abs(ny) >= Math.abs(nx) ? ny < 0 : nx < 0) { nx = -nx; ny = -ny; }
-          // Then the offset is CLAMPED to what both cards can actually receive: a lane
-          // that reaches further than the narrower card is pulled back to its edge (minus
-          // a small inset), so every wire crosses both boxes and plugs into an edge no
-          // matter how many arrays exist or how narrow the browser makes the cards.
-          var lim = Math.min(halfProj(e.a, nx, ny), halfProj(e.b, nx, ny)) - 6;
-          if (lim < 0) lim = 0;
-          var mag = e.off > lim ? lim : (e.off < -lim ? -lim : e.off);
-          var ox = nx * mag / s.width * 100, oy = ny * mag / s.height * 100;
-          e.path.setAttribute("d", "M " + (p.x + ox) + " " + (p.y + oy) +
-                                   " L " + (q.x + ox) + " " + (q.y + oy));
-          e.len = e.path.getTotalLength();
-          if (e.wlEl) {
-            // A label lives on the VISIBLE part of its wire - the run between the two facing
-            // edges - rather than on the centre-to-centre line whose ends hide under the
-            // cards: measured against that whole line, lp put the pills right on top of the
-            // storage card's own numbers. Each cable's label also sits at its OWN point (lp)
-            // along that run, because parallel wires between the same two cards would stack
-            // their words on one pixel. Fractions survive the viewBox mapping, so a fraction
-            // of pixels is the same fraction of the path.
-            var ux = dx / n, uy = dy / n;                 // unit direction, in pixels
-            var lo = halfProj(e.a, ux, uy) + 8;           // where the wire emerges...
-            var hi = n - halfProj(e.b, ux, uy) - 8;       // ...and where it dives back in
-            var f = hi > lo ? (lo + (hi - lo) * (e.lp == null ? 0.5 : e.lp)) / n : 0.5;
-            // The word rides BETWEEN the two wires of its cable (loff), not on one of them:
-            // a pill is far wider than the gap between two lanes, so a label placed on its own
-            // line prints over the neighbouring cable's word. The same clamp applies.
-            var loff = e.loff === undefined ? mag : e.loff;
-            loff = loff > lim ? lim : (loff < -lim ? -lim : loff);
-            e.wlEl.style.left = (p.x + (q.x - p.x) * f + nx * loff / s.width * 100) + "%";
-            e.wlEl.style.top = (p.y + (q.y - p.y) * f + ny * loff / s.height * 100) + "%";
-          }
-        });
-      }
-
-      // ---- pulses: into a unit at that unit's own utilisation ----
-      var rates = { cpu: 0, ram: 0, gpu: 0 };
-      var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      var dots = [];
-
-      function spawn(e) {
-        var d = document.createElement("div");
-        d.className = "machine-dot";
-        d.style.background = e.color;
-        d.style.boxShadow = "0 0 8px 1px " + e.color;
-        layer.appendChild(d);
-        dots.push({ el: d, e: e, t: 0, dur: 1.7 + Math.random() * 0.5 });
-      }
-
-      var last = performance.now();
-      function frame(now) {
-        var dt = Math.min(0.1, (now - last) / 1000);
-        last = now;
-        drawEdges();
-        if (!reduce) {
-          for (var i = 0; i < EDGES.length; i++) {
-            var e = EDGES[i];
-            e.acc += dt * (rates[e.rate] || 0) * 2.2;
-            while (e.acc >= 1) { e.acc -= 1; spawn(e); }
-          }
-          for (var j = dots.length - 1; j >= 0; j--) {
-            var p = dots[j];
-            p.t += dt / p.dur;
-            if (p.t >= 1) { p.el.remove(); dots.splice(j, 1); continue; }
-            var pt = p.e.path.getPointAtLength(p.e.len * p.t);
-            p.el.style.left = pt.x + "%";
-            p.el.style.top = pt.y + "%";
-            p.el.style.opacity = String(Math.min(1, p.t * 8, (1 - p.t) * 5));
-          }
-        }
-        requestAnimationFrame(frame);
-      }
-      requestAnimationFrame(frame);
-
-      function txt(id, v) {
-        var el = document.getElementById(id);
-        if (el && v != null) el.textContent = v;
-      }
-      // The sub lines are markup: their words are coloured spans. A textContent write would
-      // show the tags as text, so these three are patched as HTML.
-      function rich(id, v) {
-        var el = document.getElementById(id);
-        if (el && v != null) el.innerHTML = v;
-      }
-      function beat(id, r) {
-        var el = document.getElementById(id);
-        if (!el) return;
-        if (r > 0.03 && !reduce) {
-          el.style.animationDuration = (4.5 - 3.5 * Math.min(1, r)).toFixed(2) + "s";
-          el.style.animationPlayState = "running";
-        } else {
-          el.style.animationPlayState = "paused";
-        }
-      }
-
-      function poll() {
-        fetch("/machine/data", { cache: "no-store" })
-          .then(function (r) { return r.json(); })
-          .then(function (d) {
-            rates = d.rates || rates;
-            txt("machine-cpu-num", d.cpu && d.cpu.num);
-            rich("machine-cpu-sub", d.cpu && d.cpu.sub);
-            var cores = d.cpu && d.cpu.cores;
-            if (cores) for (var ci = 0; ci < cores.length; ci++) {
-              var cell = document.getElementById("machine-core-" + ci);
-              if (cell) cell.style.background = heatColor(cores[ci] / 100);
-            }
-            txt("machine-ram-num", d.ram && d.ram.num);
-            rich("machine-ram-sub", d.ram && d.ram.sub);
-            txt("machine-disk-num", d.disk && d.disk.num);
-            rich("machine-disk-sub", d.disk && d.disk.sub);
-            txt("machine-net-num", d.net && d.net.num);
-            rich("machine-net-sub", d.net && d.net.sub);
-            (d.gpus || []).forEach(function (g) {
-              txt("machine-gpu-" + g.idx + "-num", g.num);
-              txt("machine-gpu-" + g.idx + "-therm", g.therm_txt);
-              txt("machine-gpu-" + g.idx + "-vram", g.vram_txt);
-              txt("machine-gpu-" + g.idx + "-mem", g.mem_txt || "");
-              var bar = document.getElementById("machine-gpu-" + g.idx + "-barfill");
-              if (bar) { bar.style.width = g.bar_pct + "%"; bar.style.background = g.bar_color; }
-              var vb = document.getElementById("machine-gpu-" + g.idx + "-vbarfill");
-              if (vb) vb.style.width = g.vram_pct + "%";
-              var chips = document.getElementById("machine-gpu-" + g.idx + "-chips");
-              if (chips && g.chips_html != null) chips.innerHTML = g.chips_html;
-            });
-            beat("machine-node-cpu", rates.cpu);
-            beat("machine-node-ram", rates.ram);
-            beat("machine-node-gpu", d.gpu_rate || 0);
-            beat("machine-node-disk", rates.disk);
-      beat("machine-node-net", rates.net || 0);
-          })
-          .catch(function () { /* a failed poll leaves the last numbers on screen */ });
-      }
-      poll();
-      setInterval(poll, 1000);
-    })();
-  </script>
+  <div id="machine-stage" class="mc-stage">
+    <canvas id="machine-wires"></canvas>
+    {% call unit("disk", "Storage", "hard-drive") %}
+      <div class="mc-num"><span data-m="disk">–</span><small>MB/s</small></div>
+      <div class="mc-flows" data-m="disk-rows"></div>
+      <div class="mc-chart mc-grow" data-live-chart='{"src": "flow", "key": "disk", "window": 120, "floor": 20}'></div>
+      <div class="mc-frees" data-m="frees"></div>
+    {% endcall %}
+    {% call unit("net", "Network", "network") %}
+      <div class="mc-num"><span data-m="net">–</span><small>MB/s</small></div>
+      <div class="mc-flows" data-m="net-rows"></div>
+      <div class="mc-chart mc-grow" data-live-chart='{"src": "flow", "key": "net", "window": 120, "floor": 2}'></div>
+    {% endcall %}
+    {% call unit("ram", "RAM", "memory-stick") %}
+      <div class="mc-num"><span data-m="ram">–</span><small data-m="ram-total"></small></div>
+      <div class="mc-bar mc-ram"><i data-m="ram-pin"></i><i data-m="ram-rest"></i></div>
+      <div class="mc-note" title="The page cache's traffic: storage's reads and writes, counted where they land."><span class="mc-r">read <span data-m="ram-read">–</span></span> · <span class="mc-w">write <span data-m="ram-write">–</span></span><span class="mc-roomy"> MB/s</span></div>
+      <div class="mc-note" data-m="ram-note"></div>
+    {% endcall %}
+    {% call unit("cpu", "CPU", "cpu") %}
+      <div class="mc-num"><span data-m="cpu">–</span><small>%</small></div>
+      <div class="mc-cores" id="machine-cpu-cores" data-m="cores" title="one cell per core, slate to orange as it gets busier"></div>
+      <div class="mc-chart" data-live-chart='{"src": "load", "window": 120}'></div>
+    {% endcall %}
+    {% call unit("power", "Power", "zap") %}
+      <div class="mc-pair">
+        <div id="machine-watts" title="estimated at the wall: measured GPU and CPU watts plus the allowance in the alert settings"><div class="mc-num"><span data-m="watts">–</span><small>W</small></div>
+          <div class="mc-chart" data-live-chart='{"src": "power", "window": 120, "ctx": "machine-watts"}'></div>
+          <div class="mc-note" data-m="watts-note"></div></div>
+        <div id="machine-temp"><div class="mc-num"><span data-m="temp">–</span><small>°C</small></div>
+          <div class="mc-chart" data-live-chart='{"src": "temp", "window": 120, "ctx": "machine-temp"}'></div>
+          <div class="mc-note" data-m="temp-note"></div></div>
+      </div>
+    {% endcall %}
+    {% call unit("gpu", "GPU", "gauge") %}
+      <div class="mc-tiles" data-m="tiles"></div>
+      <div class="mc-empty" data-m="no-gpu"{% if m.gpus %} hidden{% endif %}>No GPU readings yet</div>
+    {% endcall %}
+    <div class="mc-names" id="machine-wire-names"></div>
+  </div>
 </div>
+
+<template id="machine-tile">
+  <div class="mc-tile">
+    <div class="mc-tile-top"><b data-t="name"></b><span class="mc-mono"><span class="mc-mem" data-t="mem"></span><span data-t="therm"></span></span></div>
+    <div class="mc-gauge"><div class="mc-bar"><i data-t="bar"></i></div><span class="mc-mono mc-pct"><span data-t="util">–</span>%</span></div>
+    <div class="mc-gauge"><div class="mc-bar mc-vram" data-t="segs"></div><span class="mc-mono" data-t="vram"></span></div>
+    <div class="mc-chart mc-grow" data-t="chart"></div>
+    <div class="mc-chips" data-t="chips"></div>
+  </div>
+</template>
+
+<style>
+  #machine-panel {
+    --mc-read: #059669; --mc-write: #7c3aed; --mc-bus: #d97706; --mc-pcie: #0284c7; --mc-power: #475569;
+    --mc-llm: #0ea5e9; --mc-image: #d946ef; --mc-audio: #84cc16; --mc-other: #94a3b8;
+    --mc-line: #dbe3ee; --mc-face: #f8fafc; --mc-tile: #ffffff; --mc-track: #e2e8f0;
+    --mc-ink: #0f172a; --mc-text: #475569; --mc-dim: #64748b; --mc-warn: #d97706; --mc-crit: #dc2626;
+  }
+  .dark #machine-panel {
+    --mc-read: #34d399; --mc-write: #a78bfa; --mc-bus: #fbbf24; --mc-pcie: #38bdf8; --mc-power: #e2e8f0;
+    --mc-audio: #a3e635;
+    --mc-line: #1e293b; --mc-face: #0d1526; --mc-tile: #0a101e; --mc-track: #1e293b;
+    --mc-ink: #f1f5f9; --mc-text: #94a3b8; --mc-dim: #64748b; --mc-warn: #fbbf24; --mc-crit: #f87171;
+  }
+  /* Same height as the script's own layout for two cards, so the page does not jump as it loads. */
+  .mc-stage { position: relative; height: 426px; transition: opacity 1s ease-out; }
+  .mc-stage.mc-stale { opacity: .45; }
+  .mc-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .mc-unit { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; padding: 9px 12px;
+             border: 1px solid var(--mc-line); border-radius: 12px; background: var(--mc-face);
+             font-size: 11px; color: var(--mc-text); visibility: hidden; }
+  .mc-ready .mc-unit { visibility: visible; }
+  .mc-drag .mc-unit { cursor: grab; touch-action: none; user-select: none; }
+  .mc-drag .mc-unit:active { cursor: grabbing; z-index: 2; }
+  .mc-beat { position: absolute; inset: -1px; border-radius: 12px; opacity: 0; pointer-events: none;
+             border: 1px solid color-mix(in srgb, var(--beat) 70%, transparent);
+             box-shadow: 0 0 22px -2px color-mix(in srgb, var(--beat) 60%, transparent); }
+  .mc-unit[data-u=disk], .mc-unit[data-u=net] { --beat: var(--mc-read); } .mc-unit[data-u=ram] { --beat: var(--mc-write); }
+  .mc-unit[data-u=cpu] { --beat: var(--mc-bus); } .mc-unit[data-u=power] { --beat: var(--mc-power); }
+  .mc-unit[data-u=gpu] { --beat: var(--mc-llm); }
+  .mc-head { display: flex; align-items: center; gap: 6px; font-size: 10px; font-weight: 600; line-height: 13px;
+             letter-spacing: .12em; text-transform: uppercase; color: var(--mc-dim); white-space: nowrap; }
+  .mc-side { margin-left: auto; font: 400 11px/13px 'JetBrains Mono', ui-monospace, monospace; letter-spacing: 0; text-transform: none; }
+  .mc-mono, .mc-num, .mc-flows > div > span { font-family: 'JetBrains Mono', ui-monospace, monospace; font-variant-numeric: tabular-nums; }
+  .mc-num { margin-top: 2px; font-size: 20px; font-weight: 600; line-height: 24px; color: var(--mc-ink); white-space: nowrap; }
+  .mc-num small { margin-left: 5px; font: 400 11px 'Inter', sans-serif; color: var(--mc-dim); }
+  .mc-warn { color: var(--mc-warn) !important; } .mc-crit { color: var(--mc-crit) !important; }
+  .mc-r { color: var(--mc-read); } .mc-w { color: var(--mc-write); }
+  .mc-note { height: 15px; line-height: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mc-chart { height: 22px; } .mc-chart.mc-grow { flex: 1; height: auto; min-height: 0; margin-top: 4px; }
+  .mc-bar { display: flex; height: 6px; border-radius: 3px; overflow: hidden; background: var(--mc-track); }
+  .mc-bar > i { display: block; flex: none; width: 0; height: 100%; }
+  .mc-ram { margin: 6px 0 4px; }
+  .mc-ram > :first-child { background: var(--mc-llm); } .mc-ram > :last-child { background: var(--mc-write); }
+  .mc-flows > div { display: flex; gap: 8px; height: 15px; line-height: 15px; white-space: nowrap; overflow: hidden; }
+  .mc-flows b { font-weight: 600; color: var(--mc-ink); }
+  .mc-flows em { margin-left: auto; overflow: hidden; text-overflow: ellipsis; font-style: normal; color: var(--mc-dim); }
+  .mc-frees { display: grid; gap: 5px; margin-top: 7px; }
+  .mc-frees > div > div:first-child { display: flex; justify-content: space-between; gap: 8px; line-height: 13px; white-space: nowrap; }
+  .mc-frees span:first-child { overflow: hidden; text-overflow: ellipsis; }
+  .mc-frees .mc-bar { height: 4px; margin-top: 2px; } .mc-frees .mc-bar > i { background: var(--mc-other); }
+  .mc-cores { display: grid; grid-auto-rows: 9px; gap: 3px; height: 21px; margin: 5px 0; }
+  .mc-cores i { border-radius: 2px; background: var(--mc-track); }
+  .mc-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
+  .mc-tiles { display: flex; flex: 1; flex-direction: column; gap: 8px; min-height: 0; margin-top: 6px; container-type: inline-size; }
+  .mc-tiles:empty, .mc-empty[hidden] { display: none; }
+  .mc-empty { margin: auto; }
+  .mc-tile { --kind: transparent; flex: 1; display: flex; flex-direction: column; gap: 5px; min-height: 0; padding: 8px 10px; overflow: hidden;
+             border: 1px solid color-mix(in srgb, var(--kind) 55%, var(--mc-line)); border-radius: 9px;
+             background: color-mix(in srgb, var(--kind) 7%, var(--mc-tile)); transition: border-color 1s ease-out, background-color 1s ease-out; }
+  .mc-tile[data-glow=llm] { --kind: var(--mc-llm); } .mc-tile[data-glow=image] { --kind: var(--mc-image); }
+  .mc-tile[data-glow=audio] { --kind: var(--mc-audio); }
+  .mc-tile-top { display: flex; justify-content: space-between; gap: 10px; line-height: 14px; white-space: nowrap; }
+  .mc-tile-top b { font-weight: 600; color: var(--mc-ink); overflow: hidden; text-overflow: ellipsis; }
+  .mc-mem:not(:empty)::after { content: " · "; }
+  @container (max-width: 430px) { .mc-mem { display: none; } }
+  .mc-gauge { display: flex; align-items: center; gap: 10px; line-height: 13px; }
+  .mc-gauge .mc-bar { flex: 1; } .mc-gauge > span { width: 98px; text-align: right; white-space: nowrap; }
+  .mc-gauge .mc-pct { font-size: 13px; font-weight: 600; color: var(--mc-ink); }
+  .mc-vram { gap: 1px; }
+  .mc-tile .mc-grow { min-height: 20px; margin: 0; }
+  /* Three rows of tenants always, so one arriving never resizes the tile. More than that scrolls,
+     because each chip carries the button that ejects it. */
+  .mc-chips { flex: none; display: flex; flex-wrap: wrap; align-content: safe flex-end; gap: 4px; height: 76px; overflow-y: auto; scrollbar-width: thin; }
+  .mc-names { position: absolute; inset: 0; pointer-events: none; }
+  .mc-names span { position: absolute; left: 0; top: 0; padding: 0 6px; border-radius: 9px; background: var(--mc-tile);
+                   font-size: 10px; font-weight: 600; line-height: 13px; white-space: nowrap; color: var(--mc-text); }
+  .mc-names span[hidden], .mc-stage:not(.mc-drag) .mc-names, .mc-stage:not(.mc-drag) :is([data-m=cpu-side], .mc-flows em, .mc-roomy) { display: none; }
+  .mc-key { display: none; margin-left: auto; gap: 14px; font-size: 10px; color: var(--mc-dim); white-space: nowrap; }
+  .mc-key span::before { content: ""; display: inline-block; width: 12px; height: 2px; margin-right: 5px; border-radius: 1px; vertical-align: middle; background: var(--k); }
+  @media (min-width: 768px) { .mc-key { display: flex; } }
+</style>
+
+<script type="application/json" id="machine-first">{{ m | tojson }}</script>
+{% raw %}
+<script>
+(() => {
+  "use strict";
+  const live = window.mlLive;
+  const panel = document.getElementById("machine-panel"), stage = document.getElementById("machine-stage");
+  const canvas = document.getElementById("machine-wires"), names = document.getElementById("machine-wire-names");
+  const resetBtn = document.getElementById("machine-reset");
+  if (!live || !stage) return;
+
+  const POLL_MS = 1000, STALE_MS = 10000;
+  const UNITS = ["disk", "net", "ram", "cpu", "power", "gpu"];
+  const PULSE_PX_S = 58;       // how fast a pulse travels
+  const PULSES_PER_S = 2.4;    // how many leave each second on a wire at full rate
+  const LANE = 20;             // between the two wires of one cable
+  const TILE_H = 196;
+  const STORE = "ml-machine-v4";
+  const calm = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const KIND = (k) => (["llm", "image", "audio"].includes(k) ? k : "other");
+
+  const el = {}, unit = {}, at = {}, beats = {}, tiles = new Map();
+  for (const e of stage.querySelectorAll("[data-m]")) el[e.dataset.m] = e;
+  for (const e of stage.querySelectorAll("[data-u]")) unit[e.dataset.u] = e;
+  for (const k of UNITS) beats[k] = { el: unit[k].querySelector(".mc-beat"), phase: Math.random(), o: 0 };
+  const make = (tag, text) => { const e = document.createElement(tag); if (text != null) e.textContent = text; return e; };
+  const text = (e, t) => { if (e.textContent !== t) e.textContent = t; };
+  const level = (e, l) => { e.classList.toggle("mc-warn", l === "warn"); e.classList.toggle("mc-crit", l === "crit"); };
+  const tenths = (v) => (v >= 100 ? 0 : 1);   // a decimal while it says something
+  const gb = (v) => (v >= 1000 ? `${(v / 1024).toFixed(1)} TB` : `${v.toFixed(0)} GB`);
+
+  let W = 0, H = 0, wide = false, saved = loadPlaces();
+  let cables = [], cableKey = "", dots = [];
+  let rates = {}, shown = {}, okAt = 0, move = POLL_MS;
+
+  // ------------------------------------------------------------------------------ layout
+
+  // Where every unit goes, in pixels. Storage and network down the left, RAM, CPU and power down
+  // the middle, the cards on the right.
+  function places(width, cards) {
+    const n = Math.max(1, cards), clamp = (v, lo, hi) => Math.round(Math.min(hi, Math.max(lo, v)));
+    if (width >= 700) {
+      const h = Math.max(426, 34 + n * TILE_H);
+      const a = clamp(width * 0.21, 184, 330), b = clamp(width * 0.25, 218, 380), c = clamp(width * 0.37, 316, 600);
+      const x = Math.round(a + (width - a - b - c) / 2), gap = (h - 112 - 120 - 104) / 2;
+      return { wide: true, h, at: {
+        disk: [0, 0, a, 206], net: [0, 226, a, h - 226],
+        ram: [x, 0, b, 112], cpu: [x, 112 + gap, b, 120], power: [x, h - 104, b, 104],
+        gpu: [width - c, 0, c, h],
+      } };
+    }
+    const w = Math.floor((width - 22) / 2), x2 = width - w, gh = 34 + n * TILE_H, gy = 206 + 22 + 120 + 22;
+    return { wide: false, h: gy + gh + 22 + 104, at: {
+      disk: [0, 0, w, 206], net: [x2, 0, w, 206], ram: [0, 228, w, 120], cpu: [x2, 228, w, 120],
+      gpu: [0, gy, width, gh], power: [0, gy + gh + 22, width, 104],
+    } };
+  }
+  function layout() {
+    if (!stage.clientWidth) return;
+    W = stage.clientWidth;
+    const p = places(W, tiles.size);
+    H = p.h; wide = p.wide;
+    stage.style.height = `${H}px`;
+    stage.classList.toggle("mc-drag", wide);
+    for (const k of UNITS) {
+      const [x, y, w, h] = p.at[k];
+      at[k] = { x, y, w, h };
+      if (wide && saved[k]) put(k, saved[k][0] * W - w / 2, saved[k][1] * H - h / 2);
+      unit[k].style.width = `${w}px`;
+      unit[k].style.height = `${h}px`;
+      show(k);
+    }
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    resetBtn.hidden = !(wide && Object.keys(saved).length);
+    stage.classList.add("mc-ready");
+    route();
+  }
+  // Always wholly inside the stage, however far it is dragged.
+  function put(k, x, y) {
+    at[k].x = Math.min(W - at[k].w, Math.max(0, x));
+    at[k].y = Math.min(H - at[k].h, Math.max(0, y));
+  }
+  function show(k) { unit[k].style.transform = `translate(${at[k].x}px, ${at[k].y}px)`; }
+
+  function loadPlaces() {
+    try {
+      const all = JSON.parse(localStorage.getItem(STORE) || "{}");
+      return Object.fromEntries(Object.entries(all).filter(([k, p]) =>
+        UNITS.includes(k) && Array.isArray(p) && isFinite(p[0]) && isFinite(p[1])));
+    } catch (e) { return {}; }
+  }
+  function savePlaces() {
+    try { localStorage.setItem(STORE, JSON.stringify(saved)); } catch (e) { /* lasts until the reload */ }
+  }
+  for (const k of UNITS) {
+    unit[k].addEventListener("pointerdown", (ev) => {
+      if (!wide || ev.button || ev.target.closest("button")) return;   // eject stays a button
+      ev.preventDefault();
+      const u = unit[k], gx = ev.clientX - at[k].x, gy = ev.clientY - at[k].y;
+      u.setPointerCapture(ev.pointerId);
+      const drag = (e) => {
+        put(k, e.clientX - gx, e.clientY - gy);
+        saved[k] = [(at[k].x + at[k].w / 2) / W, (at[k].y + at[k].h / 2) / H];
+        show(k);
+        route();
+      };
+      const drop = () => {
+        u.removeEventListener("pointermove", drag);
+        u.removeEventListener("pointerup", drop);
+        u.removeEventListener("pointercancel", drop);
+        savePlaces();
+        resetBtn.hidden = !Object.keys(saved).length;
+      };
+      u.addEventListener("pointermove", drag);
+      u.addEventListener("pointerup", drop);
+      u.addEventListener("pointercancel", drop);
+    });
+  }
+  resetBtn.addEventListener("click", () => { saved = {}; savePlaces(); layout(); });
+
+  // ------------------------------------------------------------------------------ wires
+
+  // The server says what joins what (cables, in the payload); a new table is only laid when the
+  // box's disks, NICs or cards change.
+  function setCables(list) {
+    const key = JSON.stringify(list);
+    if (key === cableKey) return;
+    cableKey = key;
+    cables = JSON.parse(key);
+    dots = [];
+    names.replaceChildren();
+    for (const c of cables) {
+      for (const w of c.wires) w.acc = Math.random();
+      if (!c.words) continue;
+      c.tag = make("span", c.name ? `${c.name} ` : "");
+      const [i, o] = c.words.split("/");
+      const a = make("b", i), b = make("b", o);
+      a.className = "mc-r"; b.className = "mc-w";
+      c.tag.append(a, "/", b);
+      names.append(c.tag);
+    }
+    route();
+  }
+  // Each cable runs straight between the two facing edges, level wherever the units overlap and
+  // slanted where they do not. Cables between the same two units spread side by side.
+  function route() {
+    if (!W) return;
+    const box = (k, card) => {
+      const a = at[k], t = card != null && tiles.get(card);
+      const top = t ? a.y + t.root.offsetTop : a.y;
+      return { l: a.x, r: a.x + a.w, t: top, b: top + (t ? t.root.offsetHeight : a.h) };
+    };
+    const runs = new Map();
+    for (const c of cables) {
+      const k = `${c.a}>${c.b}:${c.card ?? ""}`;
+      runs.set(k, [...(runs.get(k) || []), c]);
+    }
+    for (const run of runs.values()) {
+      const A = box(run[0].a), B = box(run[0].b, run[0].card);
+      const gapX = Math.max(B.l - A.r, A.l - B.r), gapY = Math.max(B.t - A.b, A.t - B.b);
+      const level = gapX >= gapY;
+      const [a0, a1, b0, b1] = level ? [A.t, A.b, B.t, B.b] : [A.l, A.r, B.l, B.r];
+      const n = run.length, room = Math.min(a1 - a0, b1 - b0) - 16;
+      const pitch = n > 1 ? Math.min(42, (room - LANE) / (n - 1)) : 0;
+      const half = ((n - 1) * pitch) / 2 + (run[0].wires.length > 1 ? LANE / 2 : 0);
+      const mid = (Math.max(a0, b0) + Math.min(a1, b1)) / 2;
+      const fit = (lo, hi) => {
+        const pad = Math.min(half + 8, (hi - lo) / 2);
+        return Math.min(hi - pad, Math.max(lo + pad, mid));
+      };
+      const pa = fit(a0, a1), pb = fit(b0, b1);
+      const fwd = level ? B.l + B.r >= A.l + A.r : B.t + B.b >= A.t + A.b;
+      const ea = level ? (fwd ? A.r : A.l) : (fwd ? A.b : A.t);
+      const eb = level ? (fwd ? B.l : B.r) : (fwd ? B.t : B.b);
+      run.forEach((c, i) => {
+        const off = (i - (n - 1) / 2) * pitch;
+        c.wires.forEach((w, j) => {
+          const o = off + (c.wires.length > 1 ? (j ? LANE / 2 : -LANE / 2) : 0);
+          const p = level ? [ea, pa + o] : [pa + o, ea], q = level ? [eb, pb + o] : [pb + o, eb];
+          [w.x1, w.y1, w.x2, w.y2] = w.back ? [...q, ...p] : [...p, ...q];
+          w.len = Math.hypot(w.x2 - w.x1, w.y2 - w.y1) || 1;
+        });
+        if (!c.tag) return;
+        const x = level ? (ea + eb) / 2 : (pa + pb) / 2 + off, y = level ? (pa + pb) / 2 + off : (ea + eb) / 2;
+        c.tag.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%)`;
+        c.tag.hidden = (level ? gapX : gapY) < 20;
+      });
+    }
+  }
+
+  const ink = {}, sprite = {};
+  function readColours() {
+    const css = getComputedStyle(panel);
+    for (const k of ["read", "write", "bus", "pcie", "power"]) {
+      ink[k] = css.getPropertyValue(`--mc-${k}`).trim();
+      const c = make("canvas"), g = c.getContext("2d");
+      c.width = c.height = 48;
+      g.fillStyle = g.shadowColor = ink[k];
+      g.shadowBlur = 14;
+      g.beginPath(); g.arc(24, 24, 7, 0, 7); g.fill(); g.fill();
+      sprite[k] = c;
+    }
+  }
+  readColours();
+  const themeWatch = new MutationObserver(readColours);
+  themeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+
+  let last = performance.now();
+  function frame(t) {
+    if (!stage.isConnected) { themeWatch.disconnect(); sizeWatch.disconnect(); return false; }
+    const dt = Math.min(0.25, Math.max(0, (t - last) / 1000));
+    last = t;
+    if (!W) return true;
+    const stale = performance.now() - okAt > STALE_MS;
+    stage.classList.toggle("mc-stale", stale);
+    // Rates glide to each new reading, so a wire speeds up and slows down rather than switching.
+    const g = 1 - Math.exp(-dt / 0.6);
+    const rate = (k) => {
+      const to = stale ? 0 : rates[k] || 0, from = shown[k] ?? to;
+      return (shown[k] = from + (to - from) * g);
+    };
+
+    const c2 = canvas.getContext("2d"), s = canvas.width / W;
+    c2.setTransform(s, 0, 0, s, 0, 0);
+    c2.clearRect(0, 0, W, H);
+    c2.lineWidth = 1.5;
+    for (const c of cables) for (const w of c.wires) {
+      const r = rate(w.rate);
+      c2.globalAlpha = 0.34 + 0.4 * r;
+      c2.strokeStyle = ink[w.color];
+      c2.beginPath(); c2.moveTo(w.x1, w.y1); c2.lineTo(w.x2, w.y2); c2.stroke();
+      if (calm.matches) continue;
+      w.acc += dt * r * PULSES_PER_S;
+      if (w.acc >= 1) { w.acc -= 1; dots.push({ w, d: -8 }); }
+    }
+    for (let i = dots.length - 1; i >= 0; i--) {
+      const p = dots[i], w = p.w;
+      p.d += dt * PULSE_PX_S;
+      if (p.d > w.len + 26) { dots.splice(i, 1); continue; }
+      // A bright head and a short fading tail, leaving from under one unit and landing under the
+      // other, so it never pops in or out.
+      const ux = (w.x2 - w.x1) / w.len, uy = (w.y2 - w.y1) / w.len;
+      for (let q = 5; q >= 0; q--) {
+        const d = p.d - q * 3.2;
+        if (d < -8 || d > w.len + 8) continue;
+        const size = 17 - q * 1.7;
+        c2.globalAlpha = q ? 0.34 * (1 - q / 6) : 1;
+        c2.drawImage(sprite[w.color], w.x1 + ux * d - size / 2, w.y1 + uy * d - size / 2, size, size);
+      }
+    }
+    c2.globalAlpha = 1;
+
+    for (const k of UNITS) {
+      const b = beats[k], r = rate(k);
+      b.phase = (b.phase + dt / (4.5 - 2.7 * r)) % 1;
+      const swell = calm.matches ? 0.6 : 0.45 + 0.55 * (0.5 - 0.5 * Math.cos(2 * Math.PI * b.phase));
+      b.o += ((r < 0.03 ? 0 : Math.min(1, 0.12 + r * swell)) - b.o) * g;
+      b.el.style.opacity = b.o.toFixed(3);
+    }
+    return true;
+  }
+
+  // ------------------------------------------------------------------------------ readings
+
+  const width = (e, pct) => live.glide(e, Math.min(100, Math.max(0, pct || 0)), move, (v) => { e.style.width = `${v.toFixed(2)}%`; });
+  const heat = (e, pct) => live.glide(e, Math.min(100, Math.max(0, pct || 0)), move, (v) => { e.style.background = live.heatColor(v / 100); });
+
+  function rows(box, list, build) {
+    const key = JSON.stringify(list.map((x) => x.label || x.name));
+    if (box._key === key) return;
+    box._key = key;
+    box.replaceChildren(...list.map(build));
+  }
+  function flowRow() {
+    const row = make("div"), pair = make("span"), a = make("span"), b = make("span");
+    a.className = "mc-r"; b.className = "mc-w";
+    pair.append(a, "/", b);
+    row.append(make("b"), pair, make("em"));
+    return Object.assign(row, { _a: a, _b: b });
+  }
+  function flows(box, list, a, b, extra, tip) {
+    rows(box, list, flowRow);
+    list.forEach((x, i) => {
+      const row = box.children[i];
+      text(row.firstChild, x.label || x.name);
+      live.count(row._a, x[a], tenths(x[a]), move);
+      live.count(row._b, x[b], tenths(x[b]), move);
+      text(row.lastChild, extra(x));
+      row.title = tip(x);
+    });
+  }
+  function freeRow() {
+    const row = make("div"), top = make("div"), bar = make("div");
+    const v = make("span"), fill = make("i");
+    v.className = "mc-mono"; bar.className = "mc-bar";
+    top.append(make("span"), v); bar.append(fill); row.append(top, bar);
+    return Object.assign(row, { _v: v, _fill: fill });
+  }
+
+  function tile(i) {
+    if (tiles.has(i)) return tiles.get(i);
+    const root = document.getElementById("machine-tile").content.firstElementChild.cloneNode(true);
+    const t = { root };
+    for (const e of root.querySelectorAll("[data-t]")) t[e.dataset.t] = e;
+    t.parts = new Map();
+    root.id = `machine-gpu-${i}`;
+    t.chart.dataset.liveChart = JSON.stringify({ src: "card", key: String(i), window: 180, ctx: root.id });
+    tiles.set(i, t);
+    el.tiles.append(root);
+    return t;
+  }
+  // One stretch per tenant in its kind's colour, sliding as tenants grow or leave.
+  function vram(t, segs) {
+    const seen = new Set();
+    for (const s of segs) {
+      seen.add(s.label);
+      let i = t.parts.get(s.label);
+      if (!i) { i = make("i"); t.parts.set(s.label, i); t.segs.append(i); }
+      i.style.background = `var(--mc-${KIND(s.kind)})`;
+      i.title = `${s.label} ${s.gb.toFixed(1)} GB`;
+      width(i, s.pct);
+    }
+    for (const [label, i] of t.parts) if (!seen.has(label)) { i.remove(); t.parts.delete(label); }
+  }
+  function card(g) {
+    const t = tile(g.index);
+    t.root.dataset.glow = g.glow || "";
+    t.root.dataset.kinds = JSON.stringify(g.kinds);
+    text(t.name, `GPU ${g.index} · ${g.short}`);
+    t.name.title = g.name;
+    text(t.therm, g.therm_txt);
+    text(t.mem, g.mem_txt);
+    live.count(t.util, g.util, 0, move);
+    width(t.bar, g.util);
+    t.bar.style.background = live.heatColor(g.util / 100);
+    text(t.vram, g.vram_txt);
+    vram(t, g.segs);
+    // Swapped only when the server's words changed, and never from under a press on eject.
+    if (t.chipsHtml !== g.chips_html && !t.chips.querySelector("button:active")) {
+      t.chipsHtml = g.chips_html;
+      t.chips.innerHTML = g.chips_html;
+      if (window.htmx) window.htmx.process(t.chips);
+    }
+  }
+
+  function take(d) {
+    const now = performance.now();
+    if (okAt) move = Math.min(4000, Math.max(400, move + (now - okAt - move) * 0.3));
+    okAt = now;
+    rates = d.rates;
+
+    const { disk, net, ram, cpu, power } = d;
+    live.count(el.disk, disk.read_mbps + disk.write_mbps, 1, move);
+    const each = new Map(disk.units.map((u) => [u.name, u]));
+    flows(el["disk-rows"], disk.groups, "read_mbps", "write_mbps", (g) => `${g.iops.toFixed(0)} iops`,
+      (g) => g.devices.map((n) => `${n}: read ${each.get(n).read_mbps} / write ${each.get(n).write_mbps} MB/s`).join("\n"));
+    rows(el.frees, disk.free.slice(0, 2), freeRow);
+    disk.free.slice(0, 2).forEach((f, i) => {
+      const r = el.frees.children[i];
+      text(r.firstChild.firstChild, f.label);
+      text(r._v, `${gb(f.free_gb)} free`);
+      level(r._v, f.level);
+      width(r._fill, f.used_pct);
+      r._fill.style.background = f.level ? `var(--mc-${f.level})` : "";
+    });
+
+    const sum = (k) => net.units.reduce((s, n) => s + n[k], 0);
+    live.count(el.net, net.units.length ? sum("rx_mbps") + sum("tx_mbps") : null, 1, move);
+    flows(el["net-rows"], net.units, "rx_mbps", "tx_mbps",
+      (n) => (n.drops_s >= 1 ? `${n.drops_s.toFixed(0)} drop/s` : n.speed_mbps ? `${+(n.speed_mbps / 1000).toFixed(1)} Gb/s` : n.state),
+      (n) => `${n.name}: in ${n.rx_mbps} / out ${n.tx_mbps} MB/s, link ${n.state}`);
+    if (!net.units.length) text(el["net-rows"], "host sysfs is not mounted");
+
+    live.count(el.ram, ram.total_gb ? ram.used_gb : null, 1, move);
+    level(el.ram.parentElement, ram.level);
+    text(el["ram-total"], ram.total_gb ? `/ ${ram.total_gb.toFixed(0)} GB` : "meminfo is not answering");
+    const pinned = Math.min(ram.pinned_gb, ram.used_gb), share = (v) => (ram.total_gb ? (100 * v) / ram.total_gb : 0);
+    width(el["ram-pin"], share(pinned));
+    width(el["ram-rest"], share(ram.used_gb - pinned));
+    live.count(el["ram-read"], ram.read_mbps, 1, move);
+    live.count(el["ram-write"], ram.write_mbps, 1, move);
+    text(el["ram-note"], [ram.pinned_gb ? `${ram.pinned_gb.toFixed(0)} GB pinned` : "", `${ram.avail_gb.toFixed(0)} GB free`,
+      ram.swap_total_gb ? `swap ${ram.swap_used_gb.toFixed(1)}` : ""].filter(Boolean).join(" · "));
+
+    live.count(el.cpu, cpu.pct, 0, move);
+    level(el.cpu.parentElement, cpu.level);
+    text(el["cpu-side"], `load ${cpu.load1.toFixed(1)}${cpu.temp_c != null ? ` · ${cpu.temp_c.toFixed(0)}°C` : ""}`);
+    if (el.cores.childElementCount !== cpu.cores.length) {
+      el.cores.style.gridTemplateColumns = `repeat(${Math.max(8, Math.ceil(cpu.cores.length / 2))}, 1fr)`;
+      el.cores.replaceChildren(...cpu.cores.map(() => make("i")));
+    }
+    cpu.cores.forEach((v, i) => heat(el.cores.children[i], v));
+
+    live.count(el.watts, power.wall_w, 0, move);
+    live.count(el.temp, power.hottest_c, 0, move);
+    level(el.watts.parentElement, power.level);
+    level(el.temp.parentElement, power.temp_level);
+    text(el["power-side"], `GPU ${power.gpu_w.toFixed(0)}${power.cpu_w != null ? ` · CPU ${power.cpu_w.toFixed(0)}` : ""} W`);
+    text(el["watts-note"], power.off_cap ? `${power.off_cap} card(s) off cap` : `of ${power.limit_w.toFixed(0)} W limit`);
+    level(el["watts-note"], power.off_cap ? "warn" : "");
+    text(el["temp-note"], power.hottest_label ? `hottest: ${power.hottest_label}` : "no sensor");
+    document.getElementById("machine-watts").dataset.top = power.limit_w;
+    document.getElementById("machine-temp").dataset.top = power.temp_limit_c;
+
+    const had = tiles.size, here = new Set(d.gpus.map((g) => g.index));
+    d.gpus.forEach(card);
+    for (const [i, t] of tiles) if (!here.has(i)) { t.root.remove(); tiles.delete(i); }
+    el["no-gpu"].hidden = tiles.size > 0;
+    unit.gpu.style.setProperty("--beat", `var(--mc-${KIND((d.gpus.find((g) => g.glow) || { glow: "llm" }).glow)})`);
+    if (tiles.size !== had || !W) layout();
+    setCables(d.cables);
+
+    live.flow("disk", d.ts, disk.read_mbps, disk.write_mbps);
+    live.flow("net", d.ts, sum("rx_mbps"), sum("tx_mbps"));
+    live.redraw();
+  }
+
+  async function poll() {
+    if (!stage.isConnected) return;
+    try {
+      const r = await fetch("/machine/data", { cache: "no-store" });
+      if (r.ok) take(await r.json());
+    } catch (e) { /* the diagram holds its last reading, and fades after ten seconds of none */ }
+    setTimeout(poll, POLL_MS);
+  }
+
+  const sizeWatch = new ResizeObserver(() => { if (stage.clientWidth !== W) layout(); });
+  take(JSON.parse(document.getElementById("machine-first").textContent));
+  sizeWatch.observe(stage);
+  live.onFrame(frame);
+  setTimeout(poll, POLL_MS);
+})();
+</script>
+{% endraw %}

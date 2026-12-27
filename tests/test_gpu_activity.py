@@ -244,6 +244,17 @@ def _wire(monkeypatch, comfy=None):
         "units": [{"name": "enp9s0", "rx_mbps": 8.4, "tx_mbps": 1.25, "drops_s": 0.0,
                    "speed_mbps": 1000.0, "state": "up"}]})
     monkeypatch.setattr(overview.hw, "host_core_rates", lambda: [4.0, 91.0, 0.0, 55.0])
+    monkeypatch.setattr(overview.hw, "host_swap_gb", lambda: (1.5, 8.0))
+    monkeypatch.setattr(overview.hw, "host_disks", lambda _p: [
+        {"label": "models", "paths": ["/models"], "free": 800.0, "total": 2000.0},
+        {"label": "docker", "paths": ["/etc/hosts"], "free": 10.0, "total": 2000.0}])
+    monkeypatch.setattr(overview.hw, "power_rollup", lambda _b, _e: {
+        "wall_w": 300.0, "gpu_w": 120.0, "cpu_w": 60.0, "cpu_temp_c": 61.0,
+        "hottest_c": 88.0, "hottest_label": "NVMe"})
+    monkeypatch.setattr(overview, "_power_settings", lambda: {
+        "power_warn_w": 500.0, "power_crit_w": 600.0, "power_baseline_w": 55.0,
+        "temp_warn_c": 85.0, "temp_crit_c": 95.0, "psu_efficiency": 0.9})
+    monkeypatch.setattr(overview.power_cap, "status", lambda: {"off": []})
 
 
 LLM = {"llama-gpu0": {"model": "gemma-4-12b-it-IQ4_NL", "loading": False, "asleep": False,
@@ -290,17 +301,14 @@ class TestCardsContext:
         assert "gpu-panel-" not in html and "64 tok/s" not in html
         assert "quinn-train" in html and "restore" in html
 
-    def test_the_machine_renders_the_cards_and_their_tenants(self, monkeypatch):
+    def test_the_machine_carries_the_cards_and_their_tenants(self, monkeypatch):
         _wire(monkeypatch, comfy=ga.parse_comfy(ACTIVE, DONE))
-        from app.web import templates
-        html = templates.env.get_template(
-            "_machine.html").render(**overview._machine_payload(LLM))
-        assert "The machine" in html
-        assert "GPU 0" in html and "GPU 1" in html          # the panels' identity survives
-        assert "RTX 5070" in html                            # vendor prefix stripped, name kept
-        assert "64 tok/s" in html                            # the llm tenant's chip
-        assert "rendering" in html and "+2 queued" in html   # the comfy tenant's chip
-        assert "<img" not in html                            # no thumbnails: they blinked on every poll
+        g0, g1 = overview._machine_payload(LLM)["gpus"]
+        assert (g0["index"], g1["index"]) == (0, 1)
+        assert g0["short"] == "RTX 5070"                       # vendor prefix stripped, name kept
+        assert "64 tok/s" in g0["chips_html"]                  # the llm tenant's chip
+        assert "rendering" in g1["chips_html"] and "+2 queued" in g1["chips_html"]
+        assert "<img" not in g1["chips_html"]                  # no thumbnails: they blinked on every poll
 
     # An engine switch, said above the cards (2026-10-30: a DeepSeek -> Qwen switch spent ~3 min on
     # an unload and 7.5 min loading, and the page looked idle throughout).
