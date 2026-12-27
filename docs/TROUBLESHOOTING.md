@@ -2,7 +2,7 @@
 
 ## Container OOMs at the autoconfig-recommended ctx
 
-Autoconfig's default overhead is 8% for multi-GPU. If a real load exceeds this (some fine-tunes, some quant methods, unusual chat templates with huge system prompts), drop to the next lower ctx candidate in the [candidate list](AUTOCONFIG.md#candidate-context-sizes). Don't type arbitrary values — stick to the list, they're aligned to llama.cpp's internal buckets.
+Autoconfig adds 2% to the model's size on multi-GPU and charges compute buffers separately. If a real load exceeds this (some fine-tunes, some quant methods, unusual chat templates with huge system prompts), drop to the next lower ctx candidate in the [candidate list](AUTOCONFIG.md#candidate-context-sizes). Don't type arbitrary values — stick to the list, they're aligned to llama.cpp's internal buckets.
 
 If OOMs are systematic across models, edit `app/autoconfig.py` and bump `_MODEL_OVERHEAD_SPLIT` (multi-GPU) or `_MODEL_OVERHEAD_SINGLE` (single-GPU) up by 0.02 and rebuild.
 
@@ -15,7 +15,7 @@ If OOMs are systematic across models, edit `app/autoconfig.py` and bump `_MODEL_
 
 ## GPU stats show "warming up..." forever
 
-The sampler runs every 2 seconds. If it never populates:
+The sampler runs every second. If it never populates:
 
 - `docker exec <llama-container> nvidia-smi` — must succeed. If it doesn't, your llama container doesn't have GPU access; fix that in your compose (nvidia runtime, `deploy.resources.reservations.devices`).
 - For AMD, `rocm-smi` must succeed inside the container.
@@ -34,8 +34,10 @@ If the card doesn't appear at all, model-loader can't find your open-webui conta
 
 ## Downloads stall / restart from 0%
 
-- Parallel chunks (default 8) request byte ranges. HuggingFace's CDN sometimes rate-limits; the downloader will retry a chunk up to 3 times before failing that job.
-- If a job is stuck, cancel it on `/downloads` and re-queue from `/search`. State survives model-loader restarts.
+- The default is one stream per file and one file at a time. The pickers on the Downloads page raise that to 8 streams and 4 files. If downloads stall or your connection suffers, turn them back down.
+- A network error fails the job; it is not retried by itself. Download the same file again and it resumes from what it already has. Cancelling is different: it deletes the partial file.
+- A `SHA-256 mismatch` means the bytes were not the published file. The download is thrown away and has to start again.
+- If a job is stuck, restarting Model Loader keeps what it has; or cancel it on `/downloads` and re-queue from `/search`. Unfinished jobs survive a Model Loader restart and resume.
 - For gated repos, ensure your HF token is set in `/settings` (stored in `/data/model_loader.db`).
 
 ## "500 Internal Server Error" opening a model detail page
@@ -44,11 +46,11 @@ Usually means the GGUF has metadata fields Model Loader hasn't seen before. The 
 
 ## Autoconfig recommends `ctx = 4096` for a model with 128K native
 
-The picker fell all the way to the smallest candidate, meaning the model + fp16 KV cache + reserve exceeds your total VRAM. Options:
+The picker fell all the way to the smallest candidate, meaning the model, its KV cache, compute buffers and reserve exceed your total VRAM. Options:
 
 1. Use a smaller quant of the same model (Q4_K_M instead of Q6_K).
-2. Add a second GPU and use `-sm layer`.
-3. Accept partial offload. Autoconfig does this for you now: dense models move whole layers off the GPU via `ngl`, MoE models offload expert weights via `n-cpu-moe`. The presets show the speed cost of each point.
+2. Add a second GPU; Autoconfig picks the split mode.
+3. Accept partial offload. Autoconfig does this for you now: dense models move whole layers off the GPU via `ngl`, MoE models get `fit = on`, which lets llama.cpp keep as many experts on the GPU as it can. The presets show the speed cost of each point.
 
 ## A setting saves but has no effect
 
@@ -60,7 +62,7 @@ Keep `command:` to `--models-preset`, `--host`, `--port` and `--models-max`. Eve
 
 llama.cpp places each layer on exactly one card, so a config can fit the pool and still blow a single device. This bites hardest on MoE models with expert offload: layers below `n-cpu-moe` keep only attention on the GPU while the rest carry full experts, and `split-mode = layer` divides by layer *count*, so one card gets nearly all the expensive layers.
 
-Autoconfig now emits a byte-balanced `tensor-split` and checks each card individually. If you hand-edited the section, either re-run Autoconfig or set `tensor-split` yourself. The symptom is distinctive: the log shows a failed allocation on one device while `nvidia-smi` shows the other with gigabytes free.
+Autoconfig checks each card individually, and for a model that overflows it writes `fit = on` and leaves placement to llama.cpp. A hand-set `ngl`, `tensor-split` or `n-cpu-moe` turns that fitting off, so if the section has one, re-run Autoconfig and let Fill clear it. The symptom is distinctive: the log shows a failed allocation on one device while `nvidia-smi` shows the other with gigabytes free.
 
 ## A model shows in OpenWebUI but fails with "model not found"
 
@@ -116,6 +118,14 @@ The migration is atomic per-model — a partial failure leaves the already-migra
 
 The Engines page polls logs every 2 seconds. If you're mid-scroll and the polling replaces the DOM, the browser scroll position resets. The grep filter box (`filter` icon) reduces the update volume enough that this usually stops being annoying. If it doesn't, `docker logs -f <container>` from a terminal is more reliable for long tail sessions.
 
+## A new container takes a few seconds to appear
+
+The list of containers is refreshed every 10 seconds, because listing them is expensive for the Docker daemon. State changes on containers already listed (started, stopped, removed) show within about a second.
+
+## "refused: this request came from a page on ..."
+
+Requests that change something must come from Model Loader's own address. A reverse proxy that rewrites `Host` triggers this; have it pass the original in `Host` or `X-Forwarded-Host`.
+
 ## Rebuilding the image after code changes
 
 ```bash
@@ -133,12 +143,12 @@ The Dockerfile installs pip deps in a separate layer, so rebuilds after Python e
 
 ## Reset everything
 
-Nuclear option — deletes app state but preserves your GGUFs and `models.ini`:
+This permanently deletes the router's request history and the reports built from it, energy history, model ratings, your electricity price and rig cost, alert limits and the Hugging Face token. **None of that can be rebuilt.** Your GGUFs and `models.ini` are not touched. Moving the directory aside instead of deleting it lets you change your mind:
 
 ```bash
 docker compose stop model-loader
-rm -rf ./model_loader_data
+mv ./model_loader_data ./model_loader_data.old
 docker compose up -d model-loader
 ```
 
-You'll need to re-enter your HF token, but download history and everything else rebuilds itself.
+Two optional host services also use that directory. The sensors publisher writes `host_sensors.json` there and carries on by itself. A GPU power cap set on the Overview is stored there as `power-cap.env`, so set it again. Delete `model_loader_data.old` once you are sure.
