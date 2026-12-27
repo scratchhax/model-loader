@@ -50,7 +50,6 @@ app/
   strata.py           Strata: where it lives, its GPU pin and its run config.
   strata_env.py       The one reader and writer of strata.env.
   strata_models.py    Finding, installing and selecting what Strata can run.
-  deepseek_engine.py  The DeepSeek engine's version pin.
   engine_colors.py    Each engine's colour.
   fileio.py           Atomic writes with rolling backups, for files an engine also reads.
   downloader.py       Range download engine (1 stream by default, up to 8), SHA-256 check,
