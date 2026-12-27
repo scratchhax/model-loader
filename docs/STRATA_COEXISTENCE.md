@@ -1,113 +1,71 @@
-# Strata coexistence plan
+# Strata and llama.cpp on the same cards
 
-The design and build order for letting Strata, llama.cpp and declared GPU tenants
-(chatterbox, comfyui) share this box instead of taking turns on it. Work happens on
-`feat/strata-coexistence`; `main` stays deployable and gets no commits until the feature
-is verified on the live box. Nothing is pushed until it is said so out loud.
+How Strata, llama.cpp and other GPU users (ComfyUI, a TTS server) share one box. This started as a
+build plan. All of it is built and in use, so this now describes what exists.
 
-**Status: built, unit-tested, and verified live on this box (checks 1–6 green: yield,
-time-share save, unload/auto-reload, single-card pin, share, soft and hard engine
-switch). Live verification found three bugs that every unit test had passed — the
-share form never sent `share=1` (HTMX posts the form's inputs; it had none, so the
-click was a hard take-over wearing a green badge), the VRAM drain waited sixty seconds
-in share mode for Strata's memory to drop, which is the one thing share guarantees it
-won't, and the 1 s strip poll re-checked the handover checkbox every swap. All three
-fixed and re-verified; the lesson is that a stubbed function is exactly the one that
-lies. Check 7 (the `ai-lab.openwebui` label) waits on the next Strata recreate.**
+## The problem
 
-## Why the current integration stops short
+Both engines want all the VRAM. llama.cpp holds its model until something evicts it. Strata sizes
+its expert cache from whatever VRAM is free when it starts, and pins tens of gigabytes of experts
+in host RAM. Starting one while the other holds the cards gives you a failed load, or worse, a
+working one that is quietly slow.
 
-Strata today is a well-behaved *guest*: label discovery, a card pin, its own log reader,
-and a winner-take-all Engine row. But the switch (`services.activate_engine()`) can only
-hand the cards over by stopping everything else, autoconfig budgets llama models against
-a card's **total** VRAM with no idea Strata exists, the RAM side is uncoordinated (Strata
-pins a 35–55 GB expert arena; on ROCm, host-RAM reclaim suspends KFD queues — the
-documented `verify: timed out` stalls), and Strata never reaches Open WebUI because sync
-skips non-router backends.
+There are three ways out, and all are on the Overview or the Strata card.
 
-## What upstream Strata already offers (verified against Niko1221/Strata docs, 2026-10)
+| | What happens | When |
+| --- | --- | --- |
+| **Take over** | The Engine row stops everything else on the cards, waits for the driver to release the VRAM, then starts the engine you picked | The default. One engine at a time |
+| **Take over, soft** | The same, but Strata is unloaded instead of stopped. The container and page cache stay warm, so coming back takes seconds | The handover checkbox beside the Engine row |
+| **Share** | Starts the engine and stops nothing | Offered only when the cards really divide: Strata pinned to some of them, llama.cpp on the rest |
 
-| Primitive | Notes |
+**Time-share** on the Strata card automates the handover: unload after some idle seconds, refuse to
+load below a set amount of free VRAM (a clear 503 instead of a crash), and stop the llama.cpp
+backends just before Strata reloads. All three are off until you set them, and apply at Strata's
+next start.
+
+The router can do the hard or soft takeover too, when auto-switch is on for an engine.
+
+## What each part does
+
+- **Loaded and running are different things.** Strata's container can be up with no model loaded.
+  The app reads `/health` and shows that as parked. `/v1/models` answers 200 either way, so it
+  cannot be used to tell.
+- **The fit math knows about Strata.** A card Strata is running on counts as zero capacity for
+  llama.cpp. Its pinned RAM, read from the container's cgroup, comes off the host RAM budget. Any
+  container labelled `ai-lab.vram-reserve-gb` has that much taken off too, even while stopped.
+- **The RAM warning.** With the arena pinned and under 8 GB of RAM available, the card warns. On
+  ROCm, reclaiming memory at that point can stall the GPU queues.
+- **Speed** comes from Strata's `/metrics`, with its log as a fallback for old versions.
+- **Open WebUI** is given Strata's own address only if its container is labelled
+  `ai-lab.openwebui=1`. If Open WebUI uses the router, it does not need this.
+
+## How settings reach Strata
+
+Strata has two files, and the app is careful about both.
+
+| Setting | Where it goes |
 | --- | --- |
-| `POST /unload`, `POST /load`, `GET /health` | unload ~0.3 s, reload in seconds from the OS page cache; `/health` answers `"loaded"`. `/v1/models` lists the model as `unloaded` like llama's router. |
-| `--min-free-vram-mib N` | answer 503 "the GPU is in use" instead of dying on `mtp: buffers do not fit`. |
-| `--idle-unload S` | give VRAM and RAM back after S idle seconds. |
-| `--before-load "cmd"` | a command run before the model reloads — the hook for asking model-loader to evict llama. |
-| `--vram-reserve-mib N` | sizes the expert cache against free VRAM minus a reserve; works on HIP (AMD_HIP.md uses it). |
-| `GET /metrics` | per-request `hit_rate`, `pcie_share`, `drafts_offered/accepted`, `ram_blobs`, `file_blobs`, `file_mb`. |
-| `POST /v1/vram` elastic shrink | **NVIDIA-only** — not available on the R9700 pair; unload/load is the AMD mechanism. |
-| `STRATA_*` env vars | reach the engine by inheritance; no entrypoint change needed. |
+| GPU pin, model choice, tuning variables | `strata.env`, which Strata's entry point reads at every start. `app/strata_env.py` is its only writer |
+| `idle_unload_s`, `min_free_vram_mib`, `before_load` | Strata's run config JSON, as top-level keys |
+| Load, unload, health, metrics | HTTP to the container |
 
-## Control matrix with the stock image (no fork)
+The run config belongs to Strata's own setup. The app only touches the keys it names, writes
+atomically with a rolling backup, and leaves the rest alone; setup in turn keeps keys it does not
+know across a re-setup. `STRATA_CONFIG_KEYS` pins extra keys the same way. The card says so while
+the file on disk does not match the settings yet.
 
-The stock `docker-entrypoint.sh` (verified inside the image, 2026-10) has **no `CONFIG=`
-hook**: it sources `strata-pin/strata.env` (exporting only `GPU`/`GPUS`), runs `setup.py`,
-which always launches `serve/server.py` with `$STRATA_DATA/config/strata-<tag>.json`.
-That is simpler than the plan assumed — one config, and upstream explicitly blesses
-foreign keys in it: `SETUP_KEYS` names what setup writes itself and `carry_over()`
-(#629) keeps every other key across a re-setup.
+`POST /v1/vram`, Strata's way to shrink its cache while running, is NVIDIA only. On AMD the way to
+give VRAM back is unload and load.
 
-| Knob | Mechanism |
-| --- | --- |
-| Card pin | existing `strata.env` → `GPU=`/`GPUS=` (unchanged) |
-| `--vram-reserve-mib`, `--expert-cache`, … | `args` array in the run config (setup's file) |
-| `idle_unload_s`, `min_free_vram_mib`, `before_load` | same file, top-level server keys |
-| `STRATA_ARENA_PIN_GIB` etc. | extra lines in `strata.env` |
-| `/load` `/unload` `/health` `/metrics` | HTTP on the compose network |
+## What live testing caught
 
-The app is a second, honest writer of exactly the keys it names: `STRATA_CONFIG_KEYS`
-(a JSON object in `config.py`) is merged into the run config at app start — atomic
-replace, rolling `.bak-*`, never touching setup's keys. The path is derived from docker
-inspect twice (the strata container's `$STRATA_DATA` mount, then this app's own mounts
-translating the host path). A one-line note on the card shows the delta while the file
-does not yet say what the settings say.
+Three bugs passed every unit test and failed on real cards:
 
-## Phases
+- Share never sent `share=1`, so it was a full takeover with a friendly label.
+- After a share, the switch waited a minute for Strata's VRAM to drop, which is the one thing
+  sharing promises will not happen.
+- The one-second refresh kept re-ticking the handover checkbox.
 
-- [x] **1. Load-state awareness.** `_probe_loaded_model` learns `unloaded` as a distinct
-      state ("parked — loads in seconds") instead of "1 configured, none loaded"; the
-      Strata card shows it; `_wait_ready` polls `/health` `"loaded"` for Strata because
-      `/v1/models` answers 200 while unloaded. (commit 4fb67c6)
-- [x] **2. Load/Unload without losing the page cache.** `POST /containers/{name}/strata-load|unload`
-      routes + card buttons; the Engine switch gains a soft variant (unload + kfd drain
-      wait, container stays warm); a parked target is asked back with /load instead of a
-      no-op docker start; refusals surface on the card via `services.strata_error()`.
-      (commit e024926)
-- [x] **3. Config JSON ownership.** merge writer in `app/strata.py` (atomic replace,
-      rolling backups, the `ini.py` pattern), `STRATA_CONFIG_KEYS` setting applied at app
-      start, drift note on the card. No `CONFIG=` env line — the image has no such hook;
-      the app writes the coexistence keys into setup's own run config, which upstream
-      keeps across re-setups (#629).
-- [x] **4. Card split.** when Strata is running on card N, autoconfig sees card N's capacity
-      as zero (`_fit_card_vram`) so llama placement never counts it; the Engine row gains a
-      **Share** button — offered only when the cards demonstrably divide (running Strata on
-      a strict subset, or a stopped Strata pinned to one card beside a running llama) —
-      that starts the engine and stops neither.
-- [x] **5. Time-share mode (opt-in).** Three fields on the Strata card write the run config
-      through the phase-3 writer — `idle_unload_s` (auto give-back), `min_free_vram_mib`
-      (503 beats OOM), and the yield hook `before_load` → `POST /internal/yield`, which
-      stops the llama backends so Strata's reload always wins. Settings live in the db,
-      apply on Strata's next start, and off deletes the key from the config. Pair with
-      llama `--sleep-idle-seconds` so both engines yield when idle.
-- [x] **6. RAM coordination.** `hw.strata_arena_gb()` reads the Strata container's cgroup
-      anon line (the pinned arena, not page cache — the distinction is what stalls KFD
-      queues) on a 10 s TTL; `usable_ram_gb` and the fit table's `host_ram_gb` subtract it;
-      the hero shows "X GB RAM (Y pinned by strata)"; the card warns inside the reclaim-
-      stall zone (arena pinned and MemAvailable under 8 GB).
-- [x] **7. Polish.** speedometer reads `GET /metrics` (tok_s, decode_tok_s, hit_rate,
-      monotonic completed count) with the log regex demoted to fallback for old engines;
-      Open WebUI sync registers Strata only when its container carries `ai-lab.openwebui=1`
-      and counts Strata's own `/v1/models` ids as known; `ai-lab.vram-reserve-gb` on any
-      container subtracts a declared on-demand tenant's share from the fit pool.
-
-## Ground rules
-
-- `main` is untouched until live verification passes; merge is a human decision.
-- Nothing is pushed to origin unless explicitly asked.
-- The running `model-loader` container is never rebuilt or restarted for development;
-  verification is a throwaway `docker build` + a test container on another port.
-- One commit per phase; every commit boots the app standalone.
-- **The Strata container on this box serves the agent doing this work.** It is never
-  stopped, restarted, or sent `/unload` or `/load` during development - that takes the
-  agent offline mid-task. GET endpoints (`/health`, `/v1/models`, `/metrics`) are safe
-  to read; every control-path test runs against a fake Strata server on localhost.
+Each had a stubbed function standing in for the part that was wrong. A change to switching or
+sharing is not finished until it has been tried on the cards, at a moment when nobody is using
+the engine.

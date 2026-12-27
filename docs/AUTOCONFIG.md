@@ -23,6 +23,7 @@ Constants (`app/autoconfig.py`):
 | `_MODEL_OVERHEAD_SPLIT` | `1.02` | +2% for layer-split imbalance. Was 1.08; the extra 6% was standing in for the compute buffer, which is now charged directly. |
 | `_COMPUTE_PROFILES` | per vendor | Compute buffer growth per card: base MiB, MiB per 1K of context at ubatch 512, and the no-pipeline-parallelism fallback ratio. NVIDIA and AMD currently hold the same numbers because measurement says they allocate identically. |
 | fallback ratio | `0.63` | llama.cpp's reservation after it drops pipeline parallelism, which is what a load actually requires. Measured on CUDA; on ROCm nothing came close to needing the retry, so it is carried over rather than confirmed. |
+| per-architecture slope | `qwen4exp`: `2.9` MiB per 1K | A few architectures grow their compute buffer more slowly than the general 7.81 MiB per 1K, so they carry their own measured figure. |
 | `_CACHE_DEFAULT` | `q8_0` | Half the KV cache of fp16 with negligible quality loss. |
 | `_CPU_LAYER_PENALTY` | `20.0` | How much slower one CPU-resident **dense** layer is than a GPU one. Drives the speed estimate only. |
 | `_MMPROJ_VRAM_MULT` | `1.0` | A multimodal projector occupies about its file size in VRAM. |
@@ -59,6 +60,9 @@ one — 0.63×, measured twice (1339/2136 and 840/1337 on different models). The
 what a load genuinely requires, so that is what the budget charges. Refusing the bigger one
 would rule out contexts that demonstrably work, and the fallback costs no measurable
 throughput: the same model A/B'd at ~1,915 tok/s prompt and 32 tok/s generation either way.
+
+Tensor split also uses about 0.63 of the layer-split buffer. Only the live VRAM meter applies that;
+the fit budget keeps charging the layer-split figure, which leaves a little room.
 
 Before this was modelled, the cost was invisible and the margins were tuned to hide it. That
 held until a 262144 context asked for 2.1 GB a card, 4.3 GB the table could not see, and
@@ -127,6 +131,26 @@ steady-state generation much, but it was not A/B'd on its own.)
 
 Dense models are unaffected and keep `ngl = 999`.
 
+### An expert cache beside `fit`
+
+When experts spill to host RAM and the backend is CUDA or ROCm with at least 16 GB of VRAM,
+Autoconfig also writes `moe-cache-mib`: an eighth of the VRAM, at most 8192. It keeps the
+most-used experts on the GPU. `fit` counts it before placing layers, so it does not cause an OOM.
+On Flash-Next across two R9700s it took generation from about 25 to 28 tok/s, and cost prompt
+reading (about 930 down to 620 tok/s).
+
+## Split mode on more than one card
+
+| Situation | `split-mode` |
+|---|---|
+| The model fits entirely on the cards | `tensor`: every card works on every layer at once |
+| Experts spill to host RAM (`fit = on`) | `layer`: llama.cpp cannot fit a tensor split, and tries to put everything on the GPUs |
+| A CPU-only llama.cpp container reads the same `models.ini` | not written, and the panel says why |
+
+The last row exists because `split-mode = tensor` is a fatal load on a CPU-only build, and every
+llama.cpp router reads the whole file. Add `--split-mode none` to that container's command line,
+which outranks the file, and the GPU backend gets its split back.
+
 This is deliberately not architecture-specific. Qwen4 proper will arrive with a layout nobody
 here has seen, and llama.cpp will know how to size it before we do.
 
@@ -154,7 +178,7 @@ Hybrid attention + SSM (Qwen 3.5/3.6):
   SSM layers pay a fixed ~4 MB per layer regardless of ctx.
 ```
 
-`cache_bytes` per element: `f16` 2 bytes, `q8_0` ~1.06 (block-quantised, includes scale overhead), `q4_0` ~0.56.
+`cache_bytes` per element: `f16` 2 bytes, `q8_0` ~1.06 (block-quantised, includes scale overhead), `q4_0` ~0.63 (0.625).
 
 > **Gemma declares its KV head count per layer, and the layers are not alike.** On gemma-4-12b the array is `[8,8,8,8,8,1,…]`, aligned with the sliding-window pattern: the *global* layer carries **1** KV head against 8 on the local ones (on 26B-A4B it is 2 against 8). Collapsing that array to a single representative value charges every global layer 8× too much — and the global layers are the only ones whose cost scales with context, so that term dominates the whole estimate. It predicted **14.51 GB** at 208K against a real **1.97 GB**.
 >
@@ -184,7 +208,7 @@ Each extra session costs real GPU layers, because the KV cache grows with the to
 
 Values are chosen to land on llama.cpp's internal block-alignment boundaries. Arbitrary values (`160000`, say) are rounded up internally and may allocate a larger compute buffer than the context alone suggests.
 
-Values above the model's native context (GGUF `context_length`) are capped at `2 × native_ctx` — RoPE linear extension is reliable to about 2× and degrades quickly past that.
+Nothing above the model's native context (GGUF `context_length`) is offered. Stretching past it with RoPE scaling is still possible, but only by setting it yourself in the section form.
 
 ## Offload strategy
 
@@ -192,14 +216,30 @@ Values above the model's native context (GGUF `context_length`) are capped at `2
 
 **MoE models** offload expert weights instead, which is far cheaper per byte than dense offload because only the active experts are read per token. Autoconfig no longer chooses the split itself — it emits `fit = on` and hands placement to llama.cpp. See [Placement is llama.cpp's job](#placement-is-llamacpps-job-not-ours).
 
-The Config page offers four presets, always:
+The Autoconfig panel (Engines → llama.cpp, open a section) offers these presets:
 
 - **Fast** — most GPU-resident, least context
 - **Balanced** — middle of the frontier
 - **Long context** — maximum context, most offload
 - **Custom** — a slider over every point on the fit frontier
 
-When a model fits entirely on the GPU at full context, the presets collapse to that single answer rather than inventing tradeoffs that don't exist. The KV cache always stays on the GPU.
+When a model fits entirely on the GPU there is no offload to trade, so the presets become context choices instead: all of them run at full speed, and a smaller context leaves VRAM for something else. The KV cache always stays on the GPU.
+
+Long context is selected unless the section already has a saved `ctx-size`. A saved context wins, so opening the panel on a tuned model does not propose undoing it.
+
+## Speculative decoding profiles
+
+A draft head, or repeated text, lets the model guess several tokens and check them in one pass. The panel offers five profiles:
+
+| Profile | What it sets |
+|---|---|
+| **Off** | no speculation |
+| **Balanced** | up to 4 draft tokens, minimum probability 0.25 |
+| **Coding** | up to 8, at least 1, minimum probability 0.05. Code repeats itself, so long guesses pay |
+| **Creative writing** | up to 2, minimum probability 0.60. Prose is hard to guess, so only near-certain drafts are tried |
+| **N-gram only** | guesses from text already in the prompt, so it needs no draft head |
+
+The three draft profiles need a draft head beside the model or one built into it, and are greyed out otherwise. A wrong guess is wasted work, so a poor match is slower than Off. llama-server logs the real acceptance rate, and the panel shows it once the model has served some requests.
 
 **The speed percentages are an ordering hint, not a benchmark.** They come from `_CPU_LAYER_PENALTY`, calibrated on one dense model. They will reliably tell you Fast beats Long context; they will not tell you your tokens per second, and for MoE models they over-estimate the cost of offload. Benchmark before trusting a number.
 
@@ -265,7 +305,7 @@ Vision models also get `image-max-tokens`, because dynamic-resolution models siz
 Autoconfig scans the chat template in the GGUF metadata and sets:
 
 - `reasoning = on` when the template accepts `enable_thinking`. Note this uses the **dedicated flag**; setting `enable_thinking` through `chat-template-kwargs` is deprecated in current llama.cpp.
-- `chat-template-kwargs = {"reasoning_effort": "medium"}` when the template accepts a reasoning effort.
+- `chat-template-kwargs = {"reasoning_effort": "high"}` when the template accepts a reasoning effort.
 - `reasoning-format = deepseek` when the template emits think tags, so OpenAI-compatible clients put thoughts in `reasoning_content` instead of inline in the answer.
 - `reasoning-preserve = on` when the template supports carrying reasoning across turns.
 
@@ -280,7 +320,7 @@ The split overhead came from measuring real VRAM across candidate context sizes:
 | 163840 | 5.83 GB | — | OOM |
 | ~160000 (manual) | ~5.71 GB | — | OOM, rounded past a bucket boundary |
 
-Key finding: **activation-buffer allocation steps in buckets, it isn't smooth.** Between 159744 and 163840 llama.cpp allocates a larger attention scratch buffer. The formula predicts those two should sit within 1 GB of each other; reality is a ~1.5 GB step. The 1.08 multiplier is deliberately conservative so picks land below such boundaries.
+Key finding: **activation-buffer allocation steps in buckets, it isn't smooth.** Between 159744 and 163840 llama.cpp allocates a larger attention scratch buffer. The formula predicts those two should sit within 1 GB of each other; reality is a ~1.5 GB step. These figures predate charging the compute buffer directly. The split multiplier was 1.08 then and is 1.02 now, with the buffer counted separately.
 
 Two further measurements worth recording:
 

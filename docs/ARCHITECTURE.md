@@ -8,7 +8,7 @@
 - **Alpine.js** — small client-side interactions (tab switches, modals, clipboard).
 - **Tailwind CSS via CDN** — no build step. `theme.css` is a thin extension for one-off colors.
 - **docker SDK for Python** — container discovery, exec, stats.
-- **sqlite** — app-level state (HF token, download history, avatar cache, the router's request log and its retention rollups, and your per-model capability badges).
+- **sqlite** — app-level state (HF token and settings, download history, avatar cache, the router's request log and its retention rollups, hourly energy history, and your per-model capability badges).
 
 Everything ships as one Docker image. Deps in `requirements.txt` are pinned. Python 3.12 slim base.
 
@@ -37,7 +37,22 @@ app/
   hw.py               Background sampler thread, per-container stats cache.
   hf.py               HF Hub API client (search, tree, avatar cache).
   gguf_meta.py        Hand-rolled GGUF v3 metadata reader (no numpy).
-  ini.py              models.ini schema (98 fields, 10 tiers) + parser + writer.
+  ini.py              models.ini schema (99 fields, 10 tiers) + parser + writer.
+  gpu_procs.py        Every process holding VRAM, matched to its card and container.
+  gpu_activity.py     What each GPU tenant is doing, and the per-card history of who ran.
+  vram_live.py        Splits a running backend's VRAM into weights, KV, compute and overhead.
+  telemetry.py        Per-request timings read from llama-server's log.
+  diagnose.py         Turns a failed load's log into a plain cause and fix.
+  energy.py           Wall energy over time, and each request's share of it.
+  api_compare.py      The same traffic at hosted API prices, and the rig's break-even.
+  power_cap.py        The GPU power cap you asked for, and whether the cards hold it.
+  updates.py          Each engine's version here against its upstream. Never upgrades.
+  strata.py           Strata: where it lives, its GPU pin and its run config.
+  strata_env.py       The one reader and writer of strata.env.
+  strata_models.py    Finding, installing and selecting what Strata can run.
+  deepseek_engine.py  The DeepSeek engine's version pin.
+  engine_colors.py    Each engine's colour.
+  fileio.py           Atomic writes with rolling backups, for files an engine also reads.
   downloader.py       Range download engine (1 stream by default, up to 8), SHA-256 check,
                       sqlite-backed job history, resume after a restart.
   db.py               Sqlite prefs, router request log, badges (schema inline in init()).
@@ -51,7 +66,7 @@ app/
 
 ### On startup
 
-1. `app/main.py` calls `hw.start_sampler()` — spawns a daemon thread that polls each discovered llama container every 2 seconds and caches stats.
+1. `app/main.py` calls `hw.start_sampler()` — spawns the sampler threads: one reads the GPUs, power and host counters every second, a second one reads container CPU and memory every 2 seconds, because that call is slower. Pages read the cache.
 2. Docker client connects to `/var/run/docker.sock`.
 3. FastAPI serves. Templates render from cache-warm stats.
 
@@ -94,7 +109,7 @@ The same `docker exec` channel drives three more OpenWebUI features:
 
 ### v2: fewer tabs, same URLs that matter
 
-v2 is built to run BESIDE the live v1 container, not replace it in place, so the nav was consolidated rather than the API churned:
+v2 replaced v1 in PR #186. It consolidated the nav and left the API alone:
 
 - **One nav item per thing you go TO.** Containers, models.ini and the Strata management page folded into an Engines umbrella (`/engines`, `/engines/llama`, `/engines/strata`); the Router tab's statistics moved to a Reports page (`/reports`) and the Router keeps only its controls. Search is one page with an engine filter instead of two pages. Maya, the Benchmark and the Prompts library are gone outright.
 - **Old page URLs 308.** `/config*`, `/containers` and `/strata/models` redirect to the new pages (308, so a stale POST keeps its method and body); the redirect routes live at the bottom of the module that used to own the URLs. Per-backend endpoints (`/containers/{name}/...`) and the whole `/api/v1/*` JSON API kept their URLs — bookmarks, dashboards and scripts see no change.
@@ -115,7 +130,17 @@ v2 is built to run BESIDE the live v1 container, not replace it in place, so the
 
 ### Sampler runs in a thread, not asyncio
 
-Docker SDK is sync. Running `nvidia-smi` via `container.exec_run()` is sync. Wrapping this in an async loop with `run_in_executor` bought us nothing — the thread does the same work with less ceremony. 2-second sample interval is plenty for a homelab dashboard.
+Docker SDK is sync. Running `nvidia-smi` via `container.exec_run()` is sync. Wrapping this in an async loop with `run_in_executor` bought us nothing — the thread does the same work with less ceremony. It samples once a second; the vendor tool costs about 90 ms through `docker exec`, so faster would mostly measure itself.
+
+### Polls never list containers
+
+Every live panel needs to know which containers exist and whether they are running. Asking Docker for the list is the expensive way to find out: on a containerd image store one list call cost the daemon 100 to 130 ms of CPU, against 10 to 25 ms on overlay2, and an open Overview made several each second.
+
+So polls read `utils.container_snapshot()`. It lists every 10 seconds and in between inspects the containers it already knows, at most once a second each, which is nearly free. A container that vanished forces a new list at once. The price is that a brand new container can take 10 seconds to show up. Code that acts on the answer rather than drawing it, such as the engine switch, passes `fresh=True`. On the box with the containerd store this took the daemon and Model Loader together from 161% of a core to 21%.
+
+### The machine diagram is patched, not swapped
+
+Everything else on the Overview is an HTMX partial replaced on a timer. The diagram is not, because replacing it would restart every pulse in flight. `/machine` renders it once and a script then patches numbers in from `/machine/data` each second. Unit sizes are fixed, so a longer reading never moves the page. The same payload is served at `/api/v1/machine`, so another dashboard can draw it.
 
 ### PersistentConfig-aware OpenWebUI sync
 
@@ -131,7 +156,7 @@ Once you do press Fill, though, it is **destructive within its declared domain**
 
 - **No auth.** Personal-use tool. Reverse-proxy it if you need auth.
 - **No queue backend.** In-process asyncio queue for downloads. Rebooting model-loader mid-download means resuming from the last chunk (which is fine since chunks are byte-range).
-- **No metrics export.** Prometheus/Grafana are out of scope. The dashboard is the "monitoring UI."
-- **No user prefs beyond a global HF token.** Single-user tool.
+- **No Prometheus endpoint.** The numbers are available as plain JSON under `/api/v1` for anything that wants to draw them; a metrics exporter and Grafana are out of scope.
+- **No user accounts or per-user settings.** One set of settings for the box, kept in sqlite: the HF token, alert limits, electricity price and rig cost, routing defaults and download limits.
 - **No frontend build.** Tailwind from CDN. No PostCSS, no Vite, no npm at all.
 - **Tests exist and grow.** `python3 -m pytest` (dev-only pytest in `requirements-dev.txt`). They are characterization-style — pinning today's behavior — and every new feature ships with them. Correctness beyond the suite is still "production of one"; do not adopt this policy on a team.

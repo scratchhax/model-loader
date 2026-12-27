@@ -103,6 +103,14 @@ page. The panel's tooltip says which source fed the total; without the publisher
 falls back to a backend's own reading and says so, because a card no backend holds is missing
 from that number.
 
+## Setting the GPU power cap from the page (AMD)
+
+The Overview's alert settings can ask for a board power cap, and warn when a card is not holding
+it. The app cannot apply one itself, because `/sys` is read-only in its container. It writes
+`AMD_POWER_CAP_W=<watts>` to `power-cap.env` in its data directory. Applying it needs a root
+service of your own on the host that watches that file and writes each card's `power1_cap`; none
+is shipped here. Without one the number is saved and the warning tells you the cards ignored it.
+
 ## AMD notes
 
 **Read GPU power in its own `rocm-smi` call.** `Average Graphics Package Power` is averaged over

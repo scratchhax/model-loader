@@ -5,21 +5,6 @@ today: no caller hits them, or the effect is harmless. Each is pinned by a test 
 change cannot turn it into a silent regression, and each says what fixing it would mean.
 This is the report the repo rule asks for - surfaced, not silently fixed.
 
-## `strata_models.read_selection` keeps inline comments
-
-`app/strata_models.py` reads the selection file line by line and strips whitespace, but not
-trailing comments. A line written
-
-    MODEL="some-model"   # trying this one
-
-yields the model name `some-model"   # trying this one` - quote and comment included. The
-writer never emits comments, so today only a hand-edited file can hit it, and the result is
-a clean "model not found" rather than a wrong install.
-
-Pinned by `tests/test_strata_models.py`. A fix would strip from an unquoted `#` and re-pin
-the new behavior; it changes what existing hand-edited files mean, so it is a decision, not
-a cleanup.
-
 ## `vram_live._host_path("")` resolves to the current directory
 
 `app/vram_live.py::_host_path` maps `/models/...` container paths onto the app's view of the
