@@ -9,11 +9,11 @@ from app.services import engines, speed
 
 
 def test_order_and_default_unchanged():
-    assert reg.NAMES == ("strata", "llama", "deepseek") == ra.ENGINES
+    assert reg.NAMES == ("strata", "llama", "deepseek", "gufo") == ra.ENGINES
 
 
 def test_derived_constants_match_what_they_were():
-    assert ra.SINGLE_MODEL == {"strata", "deepseek"}
+    assert ra.SINGLE_MODEL == {"strata", "deepseek", "gufo"}
     assert speed._METRICS_ENGINES == {"strata", "deepseek"}
     assert engines.READY_TIMEOUT_S["deepseek"] == 900.0
     assert engines.READY_TIMEOUT_S.get("llama", engines._READY_TIMEOUT_DEFAULT_S) == 420.0
