@@ -153,6 +153,29 @@ class TestCheck:
         assert rows["llama"]["current"] == "b11096" and rows["llama"]["behind"] == 154
 
 
+class TestGufoProps:
+    def test_props_kind_reads_props_and_ghcr_tags(self, monkeypatch):
+        import app.services.speed as speed
+        monkeypatch.setattr(speed, "_gufo_fetch",
+                            lambda name, path: json.dumps({"build_info": "0.45.0 (3b440f2)"}))
+        c = _http({("GET", "https://ghcr.io/token"): httpx.Response(200, json={"token": "t"}),
+                   ("GET", "https://ghcr.io/v2/gufo-org/toolboxes/gufo-runtime/tags/list"):
+                   httpx.Response(200, json={"tags": ["latest", "edge", "0.44.0", "0.46.0",
+                                                      "20260924T100226"]})})
+        rows = {r["engine"]: r for r in updates.check(Docker({}), c)["engines"]}
+        g = rows["gufo"]
+        assert (g["current"], g["latest"], g["status"]) == ("0.45.0", "0.46.0", "update")
+
+    def test_props_silent_when_gufo_does_not_answer(self, monkeypatch):
+        import app.services.speed as speed
+        monkeypatch.setattr(speed, "_gufo_fetch", lambda name, path: "")
+        c = _http({("GET", "https://ghcr.io/token"): httpx.Response(200, json={"token": "t"}),
+                   ("GET", "https://ghcr.io/v2/gufo-org/toolboxes/gufo-runtime/tags/list"):
+                   httpx.Response(200, json={"tags": ["0.46.0"]})})
+        rows = {r["engine"]: r for r in updates.check(Docker({}), c)["engines"]}
+        assert rows["gufo"]["status"] == "unknown"
+
+
 class TestCaching:
     def test_fresh_cache_is_not_rechecked(self, udb, monkeypatch):
         db.set_setting(updates._KEY, json.dumps({"checked_at": time.time(), "engines": []}))

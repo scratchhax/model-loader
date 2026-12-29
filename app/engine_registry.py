@@ -76,12 +76,16 @@ ENGINES: dict[str, Engine] = {e.name: e for e in (
         runbook="~/ai-lab/strata/UPGRADING.md"),
     # gufo: a llama.cpp-based runtime serving one configured model, with llama.cpp's own /slots
     # document and a Prometheus /metrics of its own (llamacpp:* counters plus gufo_* extras).
-    # No updates entry: the upstream repo exists but the image-tag-to-version mapping the update
-    # card needs is not confirmed, and updates.py skips engines without one (deepseek has none).
+    # The compose runs :latest, so the tag carries no version: what runs is read from the
+    # runtime's own /props build_info, "latest" from the registry's semver tag list.
     Engine(
         name="gufo", label="Gufo", color=("fuchsia", "217,70,239"),
         single_model=True, ready_path="/v1/models", ready_timeout_s=420.0,
-        prom_metrics=True),
+        prom_metrics=True,
+        updates={"repo": "gufo-org/toolboxes", "kind": "props",
+                 "image": "ghcr.io/gufo-org/toolboxes/gufo-runtime",
+                 "container": "gufo-engine"},
+        runbook="pull a newer gufo-runtime tag in the gufo-engine compose, then recreate it"),
 )}
 
 NAMES: tuple[str, ...] = tuple(ENGINES)

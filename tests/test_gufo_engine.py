@@ -67,7 +67,10 @@ class TestRegistry:
         assert e is not None and e.label == "Gufo" and e.single_model
         assert e.prom_metrics and not e.strata_metrics and not e.parks
         assert e.ready_path == "/v1/models" and e.ready_timeout_s == 420.0
-        assert e.updates == {} and e.runbook == ""   # updates.py skips engines without one
+        assert e.updates == {"repo": "gufo-org/toolboxes", "kind": "props",
+                             "image": "ghcr.io/gufo-org/toolboxes/gufo-runtime",
+                             "container": "gufo-engine"}
+        assert "gufo-runtime" in e.runbook
         assert engines.READY_TIMEOUT_S["gufo"] == 420.0
 
     def test_it_is_not_strata_and_does_not_get_the_solo_row(self):
