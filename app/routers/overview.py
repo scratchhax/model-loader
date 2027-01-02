@@ -924,7 +924,8 @@ async def dashboard(request: Request) -> HTMLResponse:
     ctx = {"request": request, "snap": snap,
            "ini_sections": ini.list_sections(),
            "active_downloads": active, "host_line": await asyncio.to_thread(_host_line),
-           "cards_above": True}
+           "cards_above": True,
+           "gufo_detected": any(p.is_file() for p in settings.gufo_engines().values())}
     ctx.update(await asyncio.to_thread(_box_contexts))
     return templates.TemplateResponse("dashboard.html", ctx)
 
