@@ -101,6 +101,23 @@ class LlamaBackend:
         return bool(self.load_failed) and self.load_failed_age < FAILURE_FRESH_S
 
 
+def _with_configured_gufo(backends: list[LlamaBackend]) -> list[LlamaBackend]:
+    try:
+        configured = settings.gufo_engines()
+    except Exception:
+        return backends
+    by_name = {backend.name: backend for backend in backends}
+    for name in configured:
+        backend = by_name.get(name)
+        if backend is None:
+            by_name[name] = LlamaBackend(name=name, found=False, status="stopped", engine="gufo")
+        else:
+            backend.engine = "gufo"
+            if backend.status in {"exited", "not_found", "stopped"}:
+                backend.status = "stopped"
+    return list(by_name.values())
+
+
 def _parse_started_at(iso: str) -> tuple[str, str]:
     # docker returns e.g. "2025-08-11T00:51:00.123456789Z"
     if not iso or iso.startswith("0001"):
@@ -828,8 +845,9 @@ def _snapshot_backends_sync() -> tuple[list[LlamaBackend], list[tuple[int, str, 
     client = _docker_client()
     effective = _effective_container_names()
     if client is None:
-        return [LlamaBackend(name=n, found=False, status="docker unreachable")
-                for n in effective], []
+        return _with_configured_gufo([
+            LlamaBackend(name=n, found=False, status="docker unreachable")
+            for n in effective]), []
 
     out: list[LlamaBackend] = []
     probe_targets: list[tuple[int, str, int | None]] = []  # (idx, name, internal_port)
@@ -868,7 +886,7 @@ def _snapshot_backends_sync() -> tuple[list[LlamaBackend], list[tuple[int, str, 
         if b.found and b.status == "running":
             probe_targets.append((i, name, b.internal_port))
 
-    return out, probe_targets
+    return _with_configured_gufo(out), probe_targets
 
 
 async def snapshot_llama_backends() -> list[LlamaBackend]:

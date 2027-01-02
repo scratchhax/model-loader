@@ -148,3 +148,60 @@ def test_an_images_tag_is_asked_for_once(monkeypatch):
             return type("I", (), {"tags": ["strata:0.2"], "short_id": "sha256:one"})
     monkeypatch.setattr(backends, "_image_tags", {})
     assert [backends._image_tag(C()) for _ in range(4)] == ["strata:0.2"] * 4 and C.asked == 1
+
+
+
+def test_configured_gufo_engines_are_included_as_stopped(monkeypatch):
+    monkeypatch.setattr(backends, "settings", SimpleNamespace(gufo_engines=lambda: {
+        "gufo-engine": "/gufo-compose/engine.yaml",
+        "gufo-mistral": "/gufo-compose/mistral.yaml",
+    }))
+    running = backends.LlamaBackend(
+        name="gufo-mistral", found=True, status="running", engine="gufo")
+
+    rows = backends._with_configured_gufo([running])
+    by_name = {backend.name: backend for backend in rows}
+    assert set(by_name) == {"gufo-engine", "gufo-mistral"}
+    assert by_name["gufo-mistral"] is running
+    stopped = by_name["gufo-engine"]
+    assert stopped.engine == "gufo"
+    assert stopped.status == "stopped"
+    assert stopped.found is False
+
+
+def test_not_found_gufo_placeholder_is_not_grouped_as_llama(monkeypatch):
+    monkeypatch.setattr(backends, "settings", SimpleNamespace(gufo_engines=lambda: {
+        "gufo-engine": "/gufo-compose/engine.yaml",
+    }))
+    missing = backends.LlamaBackend(name="gufo-engine", found=False, status="not_found")
+
+    [row] = backends._with_configured_gufo([missing])
+    assert row.engine == "gufo"
+    assert row.status == "stopped"
+
+    stopped = backends.LlamaBackend(
+        name="gufo-engine", found=True, status="exited", engine="gufo")
+    [row] = backends._with_configured_gufo([stopped])
+    assert row.status == "stopped"
+
+
+
+def test_gufo_cards_follow_engines_yaml_order(monkeypatch):
+    from app.routers import containers
+
+    monkeypatch.setattr(containers, "settings", SimpleNamespace(gufo_engines=lambda: {
+        "gufo-engine": "/gufo-compose/engine.yaml",
+        "gufo-mistral": "/gufo-compose/mistral.yaml",
+    }))
+    rows = [
+        backends.LlamaBackend(name="gufo-mistral", found=True, status="running", engine="gufo"),
+        backends.LlamaBackend(name="gufo-engine", found=False, status="stopped", engine="gufo"),
+        backends.LlamaBackend(name="llama-b", found=True, status="running"),
+        backends.LlamaBackend(name="llama-a", found=True, status="running"),
+    ]
+
+    groups = containers._engine_groups(rows)
+    gufo = next(group for group in groups if group["engine"] == "gufo")
+    llama = next(group for group in groups if group["engine"] == "llama")
+    assert [backend.name for backend in gufo["backends"]] == ["gufo-engine", "gufo-mistral"]
+    assert [backend.name for backend in llama["backends"]] == ["llama-b", "llama-a"]

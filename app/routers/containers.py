@@ -66,7 +66,7 @@ def _perf_by_name() -> dict:
 # and its container's card sits here like any other.
 _ENGINE_MANAGE = {"llama": "/engines/llama", "strata": "/engines/strata", "gufo": "/engines/gufo"}
 _MANAGE_LABEL = {"llama": "models.ini", "strata": "installs, selection and tuning",
-                 "gufo": "model & parameters"}
+                 "gufo": "compose & parameters"}
 
 
 def _engine_groups(backends) -> list[dict]:
@@ -76,10 +76,21 @@ def _engine_groups(backends) -> list[dict]:
     div, and the management link under it is how the page answers "where do I configure THIS
     engine" for an engine whose container happens to be stopped or absent.
     """
+    try:
+        gufo_order = {name: i for i, name in enumerate(settings.gufo_engines())}
+    except Exception:
+        gufo_order = {}
+
+    def rows_for(name):
+        rows = [b for b in backends if getattr(b, "engine", "llama") == name]
+        if name == "gufo":
+            rows.sort(key=lambda b: gufo_order.get(b.name, len(gufo_order)))
+        return rows
+
     return [{"engine": name, "label": e.label,
              "manage_url": _ENGINE_MANAGE.get(name, ""),
              "manage_label": _MANAGE_LABEL.get(name, ""),
-             "backends": [b for b in backends if getattr(b, "engine", "llama") == name]}
+             "backends": rows_for(name)}
             for name, e in engine_registry.ENGINES.items()]
 
 
