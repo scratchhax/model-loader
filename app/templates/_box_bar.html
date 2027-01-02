@@ -109,21 +109,20 @@
     </div>
   </div>
 
-  {# ---- swap ---- #}
+  {# ---- swap: no cell at all on a box without a swap device - an empty ring and a "none"
+       label cost a whole cell's width to say nothing ---- #}
+  {% if host.swap_total > 0 %}
   <div {{ cell('bar-swap', false, host.swap_warn) }}
-       title="{% if host.swap_total > 0 %}{{ '%.1f' % host.swap_used }} of {{ '%.0f' % host.swap_total }} GB swap in use{% else %}No swap: a model sized past available RAM is an OOM kill, not a slow run{% endif %}">
+       title="{{ '%.1f' % host.swap_used }} of {{ '%.0f' % host.swap_total }} GB swap in use">
     {{ mini_ring('bar-swap-ring', swap_pct, false, host.swap_warn) }}
     <div class="min-w-0">
       <div class="flex items-baseline gap-1 whitespace-nowrap leading-none">
-        {% if host.swap_total > 0 %}
         <span class="font-mono text-lg font-semibold tabular-nums {{ value_tone(false, host.swap_warn) }}">{{ '%.1f' % host.swap_used }}</span><span class="text-[10px] text-slate-500">GB</span>
-        {% else %}
-        <span class="font-mono text-lg font-semibold text-slate-900 dark:text-slate-100">none</span>
-        {% endif %}
       </div>
-      <div class="mt-0.5 truncate text-[10px] tabular-nums text-slate-500">swap{% if host.swap_total > 0 %} {{ '%.0f' % swap_pct }}%{% endif %}</div>
+      <div class="mt-0.5 truncate text-[10px] tabular-nums text-slate-500">swap {{ '%.0f' % swap_pct }}%</div>
     </div>
   </div>
+  {% endif %}
 
   {# ---- disks: one per host filesystem the container can see (hw.host_disks) ---- #}
   {# Ids by position, so a disk keeps its id across polls and its ring sweeps rather than jumps. #}

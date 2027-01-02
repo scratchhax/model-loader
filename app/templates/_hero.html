@@ -190,7 +190,7 @@
 {# One extra column when there is a fourth tile to put in it. Two engines can contribute one:
    llama's MTP acceptance, or Strata's expert cache hit rate. Never both - they are different
    engines and only one holds the cards at a time - so one extra column covers it. #}
-{% set hero_hit = speed.expert_hit_pct if speed and speed.expert_hit_pct is not none else none %}
+{% set hero_hit = none if hero_mtp else (speed.expert_hit_pct if speed and speed.expert_hit_pct is not none else none) %}
     <div class="mt-4 grid {{ 'grid-cols-4' if (hero_mtp or hero_hit is not none) else 'grid-cols-3' }} gap-3">
       {# `spark_unit` exists because the two lines count different things: "out" is sampled on a
          timer, "in" is one point per prompt. Calling both "samples" in the peak tooltip would

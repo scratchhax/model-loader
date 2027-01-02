@@ -757,6 +757,47 @@ def _sleep_idle_seconds(attrs: dict) -> int:
 _RE_SLEEP_MARK = re.compile(r"(entering|exiting) sleeping state")
 
 
+def _gufo_loading_from_log(container_name: str) -> tuple[str | None, bool, float]:
+    try:
+        client = _docker_client()
+        if client is None:
+            return None, False, 0.0
+        c = client.containers.get(container_name)
+        raw = c.logs(tail=400, stdout=True, stderr=True)
+        cfg = c.attrs.get("Config") or {}
+    except Exception:
+        return None, False, 0.0
+    started = completed = failed = False
+    started_ts = 0.0
+    for line in raw.decode("utf-8", "replace").splitlines():
+        if "event=load_started" in line:
+            started, completed, failed = True, False, False
+            try:
+                from datetime import datetime, timezone
+                started_ts = datetime.strptime(
+                    line[:19], "%Y-%m-%d %H:%M:%S").replace(
+                        tzinfo=timezone.utc).timestamp()
+            except ValueError:
+                started_ts = 0.0
+        elif "event=load_completed" in line:
+            completed = True
+        elif "event=load_failed" in line:
+            failed = True
+    if not started or completed:
+        return None, False, 0.0
+    if failed:
+        return "", True, 0.0
+    argv = [str(t) for t in (cfg.get("Entrypoint") or [])] + [
+        str(t) for t in (cfg.get("Cmd") or [])]
+    model = ""
+    for i, tok in enumerate(argv):
+        if tok == "--served-model-name" and i + 1 < len(argv):
+            model = argv[i + 1]
+        elif tok == "--model" and i + 1 < len(argv):
+            model = argv[i + 1].rsplit("/", 1)[-1].removesuffix(".gguf")
+    return model or "loading", False, started_ts
+
+
 def _is_asleep(container) -> bool:
     """True when the last sleep marker in the log says it went to sleep and never came back.
 
@@ -848,6 +889,15 @@ async def snapshot_llama_backends() -> list[LlamaBackend]:
             out[i].loading_since = _note_loading(out[i].name, loading)
             out[i].sleeping_model = sleeping
             out[i].unloaded_model = unloaded
+            if out[i].engine == "gufo" and err and not loading:
+                gmodel, gfailed, gstart = await asyncio.to_thread(
+                    _gufo_loading_from_log, out[i].name)
+                if gfailed:
+                    out[i].load_failed = f"{out[i].name} (load_failed)"
+                elif gmodel:
+                    out[i].loading_model = gmodel
+                    out[i].loading_since = (max(0.0, time.time() - gstart)
+                        if gstart else _note_loading(out[i].name, gmodel))
             # The router's own word beats the log scrape. _is_asleep reads the last sleep marker
             # out of `docker logs`, which is a guess that goes stale the moment the log rotates
             # or the marker scrolls past the tail; this is the server stating its current status.

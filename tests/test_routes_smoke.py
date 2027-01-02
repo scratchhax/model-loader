@@ -279,3 +279,28 @@ def test_gufo_header_reports_active_engines(web, monkeypatch):
     assert page.status_code == 200
     assert "Active engine" in page.text
     assert "gufo-mistral" in page.text
+
+
+
+def test_gufo_defaults_to_active_engine(web, monkeypatch):
+    from app.routers import gufo as gr
+
+    monkeypatch.setattr(gr, "_engines", lambda: {
+        "gufo-engine": gr.Path("/no/engine.yaml"),
+        "gufo-mistral": gr.Path("/no/mistral.yaml"),
+    })
+    monkeypatch.setattr(gr, "_active_engines", lambda: ["gufo-mistral"])
+    monkeypatch.setattr(gr, "_container_cmd", lambda name: "")
+    monkeypatch.setattr(gr, "_live_served", lambda name, port: [])
+    monkeypatch.setattr(gr, "_model_options", lambda: [])
+    monkeypatch.setattr(gr, "_backups", lambda name: [])
+    monkeypatch.setattr(gr.gufo_config, "read_text",
+                        lambda path: "command: 'serve llm --model /models/a.gguf'")
+
+    page = web.get("/engines/gufo")
+    assert page.status_code == 200
+    assert 'name="container" value="gufo-mistral"' in page.text
+
+    explicit = web.get("/engines/gufo?container=gufo-engine")
+    assert explicit.status_code == 200
+    assert 'name="container" value="gufo-engine"' in explicit.text

@@ -168,6 +168,14 @@ def test_the_strip_draws_a_cell_per_disk(monkeypatch, web):  # noqa: F811
     assert "bg-red-500/10" in cell1 and "bg-red-500/10" not in cell0
 
 
+def test_the_swap_cell_is_hidden_without_a_swap_device(monkeypatch, web):
+    monkeypatch.setattr(hw, "host_swap_gb", lambda: (0.0, 0.0))
+    assert 'id="bar-swap"' not in web.get("/boxbar").text
+    monkeypatch.setattr(hw, "host_swap_gb", lambda: (1.5, 8.0))
+    html = web.get("/boxbar").text
+    assert 'id="bar-swap"' in html and "1.5" in html and "swap 19%" in html
+
+
 def test_the_arena_is_the_largest_strata_container(monkeypatch):
     # "Unload instead of stop" leaves the displaced engine running but parked; the first container
     # to answer was the parked Qwen at ~0 while DeepSeek pinned ~100 GB (2026-10-30).

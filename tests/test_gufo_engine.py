@@ -256,3 +256,66 @@ class TestIdleStrip:
         assert out.slots[0].ctx_used == 5000 and out.slots[0].ctx_total == 4096
         assert out.cache_known is True            # gufo reports n_prompt_tokens_cache
         assert out.solo is None                   # no solo row outside Strata
+
+
+class TestFreezeRegressions:
+    """The two freezes seen in production on 2026-12-29/30: the panel pinned at idle with
+    latched figures while gufo decoded, and the idle tile latching 1-4 tok/s after 80+ runs."""
+
+    def _armed(self, monkeypatch):
+        import time as _time
+        for store in (sp._speed_cache, sp._rates_cache, sp._last_slots, sp._settled_task,
+                      sp._tps_history, sp._ctx_history, sp._slot_history,
+                      sp._gufo_state, sp._gufo_ctx_hold):
+            store.clear()
+        monkeypatch.setattr(sp, "engine_for", lambda name: "gufo")
+        # A running task: completed 5 -> open_task "6", stable while it runs.
+        sp._rates_cache["g"] = (_time.time(), sp._gufo_view(
+            {"running": True, "completed": 5.0, "tok_s": 20.0, "gen": 160.0,
+             "req_gen": 100.0, "state": "generating", "dec": 5,
+             "pp_total": 0, "pp_done": 0, "pp_ms": 0}))
+
+    def test_gufo_never_settles_on_a_flickering_slot(self, monkeypatch):
+        self._armed(monkeypatch)
+        seen = {"s": [slot(0)]}                  # the flicker: everything reads idle
+        calls = []
+
+        async def fake_slots(name, port, model):
+            calls.append(name)
+            return list(seen["s"])
+        monkeypatch.setattr(sp, "_slot_states", fake_slots)
+
+        # A poll that catches the false phase: no busy claimed, and nothing settles either.
+        out = asyncio.run(sp.inference_speed("g", 8080, "m1"))
+        assert out.state == "idle" and not out.live
+        assert "g" not in sp._settled_task
+        assert calls == ["g"]
+        sp._speed_cache.clear()                  # past the 0.35 s speed cache, same task
+
+        # The next poll of the SAME open task reads /slots again and sees the work - a settled
+        # marker would have silenced it and frozen the panel for the task's whole life.
+        seen["s"] = [slot(0, processing=True, prompt=1000, decoded=60)]
+        out = asyncio.run(sp.inference_speed("g", 8080, "m1"))
+        assert calls == ["g", "g"]
+        assert out.state == "generating" and out.live
+
+    def test_the_idle_latch_is_the_whole_request_window(self, reader, monkeypatch):
+        clock(monkeypatch, 0.0, 2.0, 4.0, 6.5)
+        reader["m"] = met(gen=100.0, gen_s=10.0, proc=1)
+        reader["s"] = [slot(processing=True, prompt=1000, decoded=5)]
+        sp._rates_from_gufo("g")
+        reader["m"] = met(gen=160.0, gen_s=13.0, proc=1)
+        reader["s"] = [slot(processing=True, prompt=1000, decoded=60)]
+        sp._rates_from_gufo("g")
+        # The last decode sample: a stretched window collapses the instantaneous rate to 2.5.
+        reader["m"] = met(gen=161.0, gen_s=13.4, proc=1)
+        reader["s"] = [slot(processing=True, prompt=1000, decoded=61)]
+        sp._rates_from_gufo("g")
+        # Idle: the counters are quiet and the latch window (2 s) has passed.
+        reader["m"] = met(gen=161.0, gen_s=13.4)
+        reader["s"] = [slot(processing=False)]
+        out = sp._rates_from_gufo("g")
+        # The latch is the request's whole window - 61 tokens over 3.4 predict-seconds -
+        # not the last poll's collapsed 2.5.
+        assert out["last_gen_tps"] == pytest.approx(round(61 / 3.4, 2))   # the view rounds to 2 dp
+        assert out["last_gen_tokens"] == 61

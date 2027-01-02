@@ -811,6 +811,7 @@ def _rates_from_gufo(name: str) -> dict:
         st["prev_acc"], st["prev_draft"] = acc, draft
     if running and not st.get("running"):
         st["req_gen"] = gen
+        st["req_gen_s"] = gen_s
         st["pp_total"] = st["pp_done"] = st["pp_ms"] = 0
     if running:
         # Prefill/decode split from the slot itself: nothing decoded yet is a prompt read; one
@@ -826,9 +827,15 @@ def _rates_from_gufo(name: str) -> dict:
     else:
         if st.get("running"):
             # Latch the finished request: its own rate and token count, so consumers keep
-            # showing the last run instead of dropping to 0.
-            st["last_tok_s"] = st.get("tok_s", 0.0)
-            st["last_out"] = int(gen - st.get("req_gen", 0.0))
+            # showing the last run instead of dropping to 0. The rate is the request's whole
+            # window - tokens over predict-seconds - not the last poll's: a poll that caught
+            # the request's final tokens against a stretched window used to latch 1-4 tok/s
+            # after runs that decoded at 80+, leaving the idle tile looking dead.
+            req_gen = st.get("req_gen", 0.0)
+            req_ds = gen_s - st.get("req_gen_s", 0.0)
+            st["last_tok_s"] = ((gen - req_gen) / req_ds
+                                if req_ds > 0 and gen >= req_gen else st.get("tok_s", 0.0))
+            st["last_out"] = int(gen - req_gen)
             st["last_prompt_ms"] = st.get("pp_ms", 0)
             st["last_processed"] = st.get("pp_done", 0)
             st["last_prompt_total"] = st.get("pp_total", 0)
@@ -1076,12 +1083,20 @@ async def _slots_from_server(container_name: str, internal_port: int, model_id: 
         # n_prompt_tokens reads 0 while idle, so _gufo_hold_ctx serves the last non-zero one.
         if engine_registry.speaks_strata(_engine) or _engine in _PROM_METRICS_ENGINES:
             raw_slots = await _slot_states(container_name, internal_port, model_id)
-    elif _settled_task.get(container_name) != open_task:
+    elif _engine in _PROM_METRICS_ENGINES or _settled_task.get(container_name) != open_task:
         raw_slots = await _slot_states(container_name, internal_port, model_id)
         # A Strata solo request occupies no slot, so is_processing is false everywhere while
         # it generates. See _outside_slots: trusting that here marked the task settled
         # mid-generation and froze the panel at idle for the rest of it.
-        if not _outside_slots(_engine, r) and not any(s.get("is_processing") for s in raw_slots):
+        # gufo never settles: its is_processing flickers false for a poll or two around every
+        # request boundary (batch hand-off and spec decode), and one such sample marked the
+        # open task settled and froze the panel at idle for that task's whole life - re-armed
+        # at every boundary, that chained into a multi-request freeze while the GPU worked.
+        # Its /slots is a static view that never wakes the model, so reading it every poll is
+        # as safe as the idle read above.
+        if (_engine not in _PROM_METRICS_ENGINES
+                and not _outside_slots(_engine, r)
+                and not any(s.get("is_processing") for s in raw_slots)):
             # /slots is authoritative. Record the disagreement so a release line that never
             # arrived does not keep this backend awake for the rest of the process's life.
             _settled_task[container_name] = open_task

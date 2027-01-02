@@ -165,8 +165,10 @@ def _model_options() -> list[dict]:
 
 def _context(request: Request, flash: dict | None, name: str, applying: str = "") -> dict:
     engines = _engines()
+    active_engines = _active_engines()
     if name not in engines:
-        name = next(iter(engines), "")
+        name = next((engine for engine in active_engines if engine in engines),
+                    next(iter(engines), ""))
     compose_path = engines.get(name)
     try:
         if compose_path is None:
@@ -200,7 +202,7 @@ def _context(request: Request, flash: dict | None, name: str, applying: str = ""
         "error": error,
         "flash": flash,
         "single_container_mode": db.gufo_single_container_mode(),
-        "active_engines": _active_engines(),
+        "active_engines": active_engines,
     }
 
 
