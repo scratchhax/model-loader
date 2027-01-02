@@ -4,7 +4,7 @@
 {% block content %}
 <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
   <h1 class="text-xl font-semibold">gufo — model &amp; parameters</h1>
-  <span class="text-xs text-slate-500 dark:text-slate-400">
+  <span class="text-xl font-semibold text-slate-500 dark:text-slate-400">
     {% if active_engines %}Active engine: <span class="font-mono">{{ active_engines|join(', ') }}</span>
     {% else %}No gufo engine active{% endif %}
   </span>
