@@ -206,6 +206,14 @@
       background: rgb(15 23 42 / 0.55);
       box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.05);
     }
+    /* The hero tiles arrive by HTMX injection, after the Tailwind CDN's first CSS pass:
+       their light bg-slate-50 is in that pass (it appears elsewhere on the page) but
+       dark:bg-slate-900/60 is not, so for the JIT's regeneration window the inactive
+       tiles paint white. This rule carries the exact dark value from the first paint;
+       same colour as the JIT rule, so the source-order tie-break cannot matter. */
+    .dark #llm .bg-slate-50 {
+      background-color: rgb(15 23 42 / 0.6);
+    }
   </style>
 </head>
 <body class="h-full font-sans bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">

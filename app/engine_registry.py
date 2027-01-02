@@ -28,6 +28,10 @@ class Engine:
     ready_timeout_s: float
     # Publishes Strata's /metrics document (live / requests / totals); the rest are read from logs.
     strata_metrics: bool = False
+    # Publishes Prometheus /metrics (llamacpp:* counters plus gufo_* extras) and llama.cpp's own
+    # /slots document: rates are read from /metrics, slots from /slots. Neither the log scrapers
+    # nor Strata's /metrics JSON describe it, so speed.py dispatches these to their own reader.
+    prom_metrics: bool = False
     # Can give its VRAM back without stopping (POST /unload) and take it again (POST /load).
     parks: bool = False
     # Where its upstream releases are and how to read them (updates.py), and its upgrade runbook.
@@ -70,6 +74,18 @@ ENGINES: dict[str, Engine] = {e.name: e for e in (
         single_model=True, ready_path="/health", ready_timeout_s=900.0,
         strata_metrics=True, parks=True, protocol="strata",
         runbook="~/ai-lab/strata/UPGRADING.md"),
+    # gufo: a llama.cpp-based runtime serving one configured model, with llama.cpp's own /slots
+    # document and a Prometheus /metrics of its own (llamacpp:* counters plus gufo_* extras).
+    # The compose runs :latest, so the tag carries no version: what runs is read from the
+    # runtime's own /props build_info, "latest" from the registry's semver tag list.
+    Engine(
+        name="gufo", label="Gufo", color=("fuchsia", "217,70,239"),
+        single_model=True, ready_path="/v1/models", ready_timeout_s=420.0,
+        prom_metrics=True,
+        updates={"repo": "gufo-org/toolboxes", "kind": "props",
+                 "image": "ghcr.io/gufo-org/toolboxes/gufo-runtime",
+                 "container": "gufo-engine"},
+        runbook="pull a newer gufo-runtime tag in the gufo-engine compose, then recreate it"),
 )}
 
 NAMES: tuple[str, ...] = tuple(ENGINES)

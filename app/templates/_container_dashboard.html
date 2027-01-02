@@ -7,7 +7,7 @@
       <span class="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium
         {% if b.status == 'running' %}bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300
         {% elif b.status == 'restarting' %}bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300
-        {% elif b.status == 'not_found' %}bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400
+        {% elif b.status == 'not_found' or b.status == 'stopped' %}bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400
         {% else %}bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-300{% endif %}">
         {{ b.status }}
       </span>

@@ -75,6 +75,7 @@ PAGES = [
     ("/search", "Search Hugging Face"),
     ("/downloads", "Downloads"),
     ("/engines/llama", "models.ini"),
+    ("/engines/gufo", "model &amp; parameters"),
     ("/engines", ">Engines</h1>"),
     ("/reports", ">Reports</h1>"),
 ]
@@ -228,3 +229,78 @@ def test_the_models_census_is_cached(monkeypatch):
     monkeypatch.setattr(overview.services, "snapshot_models_dir", lambda: calls.append(1) or "snap")
     assert overview._models_snapshot_cached() == "snap" and overview._models_snapshot_cached() == "snap"
     assert calls == [1]
+
+
+
+def test_single_container_mode_setting_round_trip(web):
+    from app import db
+
+    assert db.gufo_single_container_mode() is False
+    response = web.post("/engines/gufo/single-mode", data={"enabled": "1"})
+    assert response.status_code == 200
+    assert "Single container mode on" in response.text
+    assert db.gufo_single_container_mode() is True
+
+    response = web.post("/engines/gufo/single-mode", data={})
+    assert response.status_code == 200
+    assert "Single container mode off" in response.text
+    assert db.gufo_single_container_mode() is False
+
+    page = web.get("/engines/gufo?container=gufo-engine")
+    assert page.status_code == 200
+    assert 'hx-post="/engines/gufo/single-mode"' in page.text
+    assert page.text.index("Single container mode") < page.text.index('<nav class="mt-3 flex flex-wrap gap-2 text-sm">')
+
+
+
+def test_gufo_header_reports_active_engines(web, monkeypatch):
+    from app.routers import gufo as gr
+
+    class Container:
+        def __init__(self, name):
+            self.name = name
+
+    class Containers:
+        def list(self, filters):
+            assert filters == {"label": "ai-lab.engine=gufo"}
+            return [Container("gufo-mistral"), Container("gufo-engine")]
+
+        def get(self, name):
+            raise KeyError(name)
+
+    class Client:
+        containers = Containers()
+
+    monkeypatch.setattr(gr.services, "_docker_client", lambda: Client())
+    assert gr._active_engines() == ["gufo-engine", "gufo-mistral"]
+
+    monkeypatch.setattr(gr, "_active_engines", lambda: ["gufo-mistral"])
+    page = web.get("/engines/gufo?container=gufo-engine")
+    assert page.status_code == 200
+    assert "Active engine" in page.text
+    assert "gufo-mistral" in page.text
+
+
+
+def test_gufo_defaults_to_active_engine(web, monkeypatch):
+    from app.routers import gufo as gr
+
+    monkeypatch.setattr(gr, "_engines", lambda: {
+        "gufo-engine": gr.Path("/no/engine.yaml"),
+        "gufo-mistral": gr.Path("/no/mistral.yaml"),
+    })
+    monkeypatch.setattr(gr, "_active_engines", lambda: ["gufo-mistral"])
+    monkeypatch.setattr(gr, "_container_cmd", lambda name: "")
+    monkeypatch.setattr(gr, "_live_served", lambda name, port: [])
+    monkeypatch.setattr(gr, "_model_options", lambda: [])
+    monkeypatch.setattr(gr, "_backups", lambda name: [])
+    monkeypatch.setattr(gr.gufo_config, "read_text",
+                        lambda path: "command: 'serve llm --model /models/a.gguf'")
+
+    page = web.get("/engines/gufo")
+    assert page.status_code == 200
+    assert 'name="container" value="gufo-mistral"' in page.text
+
+    explicit = web.get("/engines/gufo?container=gufo-engine")
+    assert explicit.status_code == 200
+    assert 'name="container" value="gufo-engine"' in explicit.text

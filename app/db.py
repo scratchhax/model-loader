@@ -9,6 +9,7 @@ from .config import settings
 
 _LOCK = threading.Lock()
 _DB_PATH: Path | None = None
+GUFO_SINGLE_CONTAINER_MODE_KEY = "gufo_single_container_mode"
 
 
 def _path() -> Path:
@@ -176,6 +177,17 @@ def set_setting(key: str, value: str) -> None:
             "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             (key, value),
         )
+
+
+def gufo_single_container_mode() -> bool:
+    try:
+        return get_setting(GUFO_SINGLE_CONTAINER_MODE_KEY, "0") == "1"
+    except sqlite3.Error:
+        return False
+
+
+def set_gufo_single_container_mode(enabled: bool) -> None:
+    set_setting(GUFO_SINGLE_CONTAINER_MODE_KEY, "1" if enabled else "0")
 
 
 def record_download(*, repo_id: str, filename: str, dest_path: str, total_bytes: int,

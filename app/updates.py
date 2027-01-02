@@ -109,6 +109,36 @@ def registry_digest(client: httpx.Client, image: str, tag: str) -> str:
     return r.headers.get("docker-content-digest", "")
 
 
+def latest_ghcr_version(client: httpx.Client, image: str) -> str:
+    """The highest bare semver tag a ghcr.io image publishes ("0.45.0"), "" when there is none.
+
+    For runtimes whose compose runs :latest, so the tag carries no version: what runs is read from
+    the runtime itself (/props) and "latest" from the registry's tag list. Timestamp tags
+    (20260924T100226) and floating ones (latest, edge) are not versions.
+    """
+    name = image[len("ghcr.io/"):]
+    tok = client.get("https://ghcr.io/token", params={"scope": f"repository:{name}:pull"})
+    tok.raise_for_status()
+    r = client.get(f"https://ghcr.io/v2/{name}/tags/list", params={"n": 1000},
+                   headers={"Authorization": f"Bearer {tok.json().get('token', '')}"})
+    r.raise_for_status()
+    vers = [str(t) for t in (r.json().get("tags") or []) if _VER_RE.match(str(t))]
+    return max(vers, key=_vkey) if vers else ""
+
+
+def props_version(container: str) -> str:
+    """The version a gufo-style runtime reports about itself: the leading semver of /props's
+    build_info ("0.45.0 (3b440f2)"), "" when the container does not answer."""
+    from .services.speed import _gufo_fetch
+    try:
+        info = str(json.loads(_gufo_fetch(container, "/props")).get("build_info") or "")
+    except ValueError:
+        return ""
+    head = info.split()[:1]
+    m = _VER_RE.match(head[0]) if head else None
+    return m.group(1) if m else ""
+
+
 # ------------------------------------------------------------------------------- local
 
 def local_version(docker, image: str, live_tag: str) -> str:
@@ -249,6 +279,12 @@ def check(docker, http: httpx.Client | None = None) -> dict:
                     if row["current"] and row["latest"]:
                         row["url"] = (f"https://github.com/{e['repo']}/compare/"
                                       f"v{row['current']}...v{row['latest']}")
+                    is_new = newer(row["latest"], row["current"])
+                    row["status"] = ("update" if is_new else "current") if is_new is not None else "unknown"
+                elif e["kind"] == "props":
+                    row["current"] = props_version(e["container"])
+                    row["latest"] = latest_ghcr_version(http, e["image"])
+                    row["url"] = f"https://github.com/{e['repo']}/releases"
                     is_new = newer(row["latest"], row["current"])
                     row["status"] = ("update" if is_new else "current") if is_new is not None else "unknown"
                 else:

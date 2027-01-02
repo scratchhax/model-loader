@@ -78,7 +78,10 @@ _MTP_TTL_S = 10.0
 _mtp_cache: dict[str, tuple[float, "telemetry.Stats"]] = {}
 
 
-async def _hero_mtp(backend: str, model_id: str) -> dict | None:
+_MTP_ARGV_CACHE: dict[str, tuple[float, str]] = {}
+
+
+async def _hero_mtp(backend: str, model_id: str, hit_hint=None) -> dict | None:
     """Draft-acceptance facts for the running model, or None when it does not speculate.
 
     What the running instance was SPECULATING with comes off its own argv (the telemetry db's
@@ -89,6 +92,39 @@ async def _hero_mtp(backend: str, model_id: str) -> dict | None:
     """
     argv = db.latest_server_config(backend).get("argv") or {}
     stype = str(argv.get("--spec-type") or "").strip()
+    if not stype or stype == "none":
+        # local: engines not spawned by model-loader (gufo) declare spec
+        # on their own argv; read that instead of the telemetry record.
+        # The hero backend may be a shim, so compose siblings are scanned too.
+        ent = _MTP_ARGV_CACHE.get(backend)
+        if ent is None or ent[0] < time.time() - 60:
+            val = ""
+            try:
+                import docker as _docker
+                _cli = _docker.from_env()
+                _c = _cli.containers.get(backend)
+                _proj = ((_c.attrs.get("Config") or {}).get("Labels") or {}).get("com.docker.compose.project")
+                _targets = [_c]
+                if _proj:
+                    _targets += [x for x in _cli.containers.list()
+                                  if x.name != backend and
+                                  ((x.attrs.get("Config") or {}).get("Labels") or {}).get("com.docker.compose.project") == _proj]
+                for _tc in _targets:
+                    _cmd = " ".join(str(t) for t in ((_tc.attrs.get("Config") or {}).get("Cmd") or []))
+                    for _flag in ("--spec-type", "--speculative"):
+                        _i = _cmd.find(" " + _flag + " ")
+                        if _i >= 0:
+                            _rest = _cmd[_i + len(_flag) + 2:].split()
+                            if _rest and not _rest[0].startswith("-"):
+                                val = _rest[0]
+                                break
+                    if val:
+                        break
+            except Exception:
+                pass
+            ent = (time.time(), val)
+            _MTP_ARGV_CACHE[backend] = ent
+        stype = ent[1]
     if not stype or stype == "none":
         return None
     key = f"{backend}/{model_id}"
@@ -115,9 +151,9 @@ async def _hero_mtp(backend: str, model_id: str) -> dict | None:
         "spec_type": stype,
         "builtin": not draft_file,
         "label": "MTP" if "mtp" in stype else ("NGRAM" if stype.startswith("ngram") else "SPEC"),
-        "acc_pct": (100.0 * tel.draft_acc_p50) if tel.draft_acc_p50 is not None else None,
+        "acc_pct": (100.0 * tel.draft_acc_p50) if tel.draft_acc_p50 is not None else hit_hint,
         "mean_len": tel.draft_len_p50 if tel.draft_len_p50 else 0.0,
-        "n": tel.draft_n,
+        "n": tel.draft_n or (1 if hit_hint is not None else 0),
         "age": tel.age_str,
         "n_max": tel.draft_n_max,
     }
@@ -290,7 +326,10 @@ async def _hero_context() -> dict:
     # What speculation costs, merged into the MTP box so the price sits beside the payoff.
     # Only meaningful once there is a GPU to measure against, which is why it is here and not
     # in _hero_mtp - that function sees telemetry and argv, never the cards.
-    hero_mtp = None if hero_loading else await _hero_mtp(b.name, model_id)
+    hero_mtp = None if hero_loading else await _hero_mtp(
+        b.name, model_id,
+        next((s.expert_hit_pct for _r, _b, s in scored
+              if s and s.expert_hit_pct is not None), None))
     if hero_mtp is not None and st.ok and st.gpu and not hero_asleep:
         try:
             hero_mtp["cost"] = vram_live.draft_cost(
@@ -924,7 +963,8 @@ async def dashboard(request: Request) -> HTMLResponse:
     ctx = {"request": request, "snap": snap,
            "ini_sections": ini.list_sections(),
            "active_downloads": active, "host_line": await asyncio.to_thread(_host_line),
-           "cards_above": True}
+           "cards_above": True,
+           "gufo_detected": any(p.is_file() for p in settings.gufo_engines().values())}
     ctx.update(await asyncio.to_thread(_box_contexts))
     return templates.TemplateResponse("dashboard.html", ctx)
 

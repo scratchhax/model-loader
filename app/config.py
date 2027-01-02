@@ -13,6 +13,18 @@ class Settings(BaseSettings):
     gpu_vram: str = ""  # optional container_name:vram_gib overrides — auto-probed via nvidia-smi/rocm-smi if empty
     bind_port: int = 8090
 
+    # gufo engine management (app/gufo_config.py, app/gufo_recreate.py). The compose file is the
+    # engine's only config: the form edits its `command:` and the container is recreated to apply.
+    # GUFO_COMPOSE_HOST_PATH is the SAME file as seen by the docker daemon (the label
+    # com.docker.compose.project.config_files carries host paths); the cross-check refuses to
+    # recreate anything that is not the container this compose file defines.
+    gufo_engines_file: Path = Path("/gufo-compose/engines.yaml")
+
+    def gufo_engines(self) -> dict[str, Path]:
+        """container name -> compose path (container side), from the YAML file."""
+        from . import gufo_config
+        return gufo_config.load_engines_yaml(self.gufo_engines_file)
+
     # A parallel instance (model-router-v2) runs the same code against the same engines. Two
     # instances able to start, stop and switch them would race over 64 GB of VRAM, and that
     # failure looks exactly like the crash loops this setup has already produced. With this set

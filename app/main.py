@@ -16,6 +16,7 @@ from .routers import badges as badges_router
 from .routers import config as config_router
 from .routers import containers as containers_router
 from .routers import downloads as downloads_router
+from .routers import gufo as gufo_router
 from .routers import models as models_router
 from .routers import overview as overview_router
 from .routers import palette as palette_router
@@ -73,8 +74,8 @@ def cross_site(headers) -> str:
     check any page open in a browser on the LAN could make one (a cross-site form POST needs no
     script and no CORS). Browsers name the page a request came from in Origin, and in Referer
     when they leave Origin out; either one naming a different host is refused, and so is
-    Origin: null (a sandboxed frame or a file:// page). A request with neither is a script or
-    the router process asking for a switch, and is let through: this is not authentication.
+    Origin: null (a sandboxed frame or a file:// page). A request with neither is a script or the
+    router process asking for a switch, and is let through: this is not authentication.
     """
     from urllib.parse import urlsplit
     src = headers.get("origin") or headers.get("referer") or ""
@@ -196,6 +197,11 @@ app.include_router(downloads_router.router)
 # ---------- models.ini ----------
 
 app.include_router(config_router.router)
+
+
+# ---------- gufo engine settings ----------
+
+app.include_router(gufo_router.router)
 
 
 # ---------- Containers ----------

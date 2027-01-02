@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 import time
 from dataclasses import dataclass, field
@@ -634,6 +635,248 @@ def _rates_from_log_strata(name: str) -> dict:
     return out
 
 
+# gufo: a llama.cpp-based runtime whose /metrics is Prometheus text (llamacpp:* counters plus
+# gufo_* extras) and whose /slots is llama.cpp's own slot document. Neither the log scrapers nor
+# Strata's /metrics JSON describes it, so it gets its own reader - the state machine the external
+# translation shim ran in production, ported: busy from the engine's gauges with a gen-advance
+# latch, a prefill/decode split from the slot's decoded count, max-held prefill figures, and the
+# last request's figures latched at its end.
+_GUFO_LATCH_S = 2.0          # a request stays running this long after the last sign of activity
+_GUFO_MAX_GEN_TPS = 5000.0   # above any real rate; the engine's own gauge is the honest fallback
+_GUFO_MAX_PP_TPS = 7000.0
+# Per-container state machine state, and the last non-zero context figure per slot. Plain dicts:
+# the rates reader runs via asyncio.to_thread behind the rates cache, one call in flight per
+# container, so no lock beyond what the strata reader uses.
+_gufo_state: dict[str, dict] = {}
+_gufo_ctx_hold: dict[str, dict[int, tuple[tuple[str, int], int]]] = {}
+
+
+def _parse_prom_text(text: str) -> dict[str, float]:
+    """Prometheus text format -> {metric: value}, summed across label sets.
+
+    `#` comments and blank lines are skipped; a `{...}` label suffix is stripped from the name,
+    so gufo_request_success_total{finished_reason="stop"} and {...="length"} add up. Histogram
+    _bucket lines parse under their own names and are simply never read.
+    """
+    out: dict[str, float] = {}
+    for line in text.splitlines():
+        if not line.strip() or line.startswith("#"):
+            continue
+        head, _, val = line.partition(" ")
+        try:
+            v = float(val)
+        except ValueError:
+            continue
+        name = head.split("{", 1)[0]
+        out[name] = out.get(name, 0.0) + v
+    return out
+
+
+def _gufo_fetch(name: str, path: str) -> str:
+    """GET one path from a gufo container, "" when it does not answer. The strata_metrics fetch
+    pattern: docker inspect, published port, backend_host, auth headers."""
+    client = _docker_client()
+    if client is None:
+        return ""
+    try:
+        attrs = client.containers.get(name).attrs or {}
+        _, port = _extract_ports(attrs)
+        if port is None:
+            return ""
+        with httpx.Client(timeout=httpx.Timeout(2.0)) as c:
+            r = c.get(f"http://{backend_host(name)}:{port}{path}", headers=auth_headers(name))
+        return r.text if r.status_code == 200 else ""
+    except (NotFound, DockerException, httpx.HTTPError):
+        return ""
+
+
+def _gufo_metrics(name: str) -> dict[str, float]:
+    return _parse_prom_text(_gufo_fetch(name, "/metrics"))
+
+
+def _gufo_slots(name: str) -> list[dict]:
+    """gufo's /slots, llama.cpp's slot document. [] when it does not answer. Sync: the rates
+    reader runs in a thread (the shim polled both endpoints every 0.3 s; gufo's idle /slots is a
+    static view that never wakes the model, so this is as safe as the /metrics fetch)."""
+    text = _gufo_fetch(name, "/slots")
+    if not text:
+        return []
+    try:
+        raw = json.loads(text)
+    except ValueError:
+        return []
+    slots = raw if isinstance(raw, list) else (raw or {}).get("slots") or []
+    return [s for s in slots if isinstance(s, dict)]
+
+
+def _gufo_view(st: dict) -> dict:
+    """The rates dict _rates_from_log_strata returns, from the state machine's fields."""
+    out = {"cur_gen_tps": 0.0, "cur_gen_tokens": 0, "cur_pp_tps": 0.0, "cur_pp_pct": 0,
+           "cur_pp_done": 0, "cur_pp_total": 0, "cur_prompt_tokens": 0,
+           "last_gen_tps": 0.0, "last_gen_tokens": 0, "last_pp_tps": 0.0, "newest": "",
+           "open_task": None, "open_slot": 0, "expert_hit_pct": None, "conv_cache": None}
+    out["last_gen_tps"] = round(st.get("last_tok_s", 0.0), 2)
+    out["last_gen_tokens"] = int(st.get("last_out", 0))
+    if st.get("last_prompt_ms") and st.get("last_processed"):
+        out["last_pp_tps"] = round(st["last_processed"] / (st["last_prompt_ms"] / 1000.0), 1)
+    if st.get("has_spec"):
+        out["expert_hit_pct"] = round(st.get("hit", 0.0) * 100.0, 1)
+    if not st.get("running"):
+        return out
+    out["cur_gen_tps"] = round(st.get("tok_s", 0.0), 2)
+    out["cur_gen_tokens"] = int(st.get("gen", 0.0) - st.get("req_gen", 0.0))
+    out["cur_prompt_tokens"] = int(st.get("pp_total", 0))
+    # open_task must CHANGE between requests (the settled-task marker keys on it), and gufo's
+    # monotonic completed counter is the strata totals.requests stand-in: the in-flight request
+    # reads completed + 1, stable while it runs and never colliding with the marker.
+    out["open_task"] = str(int(st.get("completed", 0)) + 1)
+    if st.get("state") == "reading":
+        out["newest"] = "prefill"
+        if st.get("pp_ms") and st.get("pp_done"):
+            out["cur_pp_tps"] = min(_GUFO_MAX_PP_TPS, st["pp_done"] / (st["pp_ms"] / 1000.0))
+        if st.get("pp_total"):
+            out["cur_pp_done"] = int(st["pp_done"])
+            out["cur_pp_total"] = int(st["pp_total"])
+            out["cur_pp_pct"] = min(100, round(100.0 * st["pp_done"] / st["pp_total"]))
+    else:
+        out["newest"] = "generating"
+    return out
+
+
+def _rates_from_gufo(name: str) -> dict:
+    """The same dict _rates_from_log_strata returns, read from gufo's own /metrics + /slots."""
+    st = _gufo_state.setdefault(name, {})
+    m = _gufo_metrics(name)
+    if not m:
+        # A failed fetch must not read as counter values: gen defaulting to 0.0 would trip the
+        # regression check below and wipe every hold on one transient failure. Rebuild from the
+        # last sample instead; the deltas then simply come out 0 for this poll.
+        return _gufo_view(st)
+    now = time.time()
+    slots = _gufo_slots(name)
+    gen = m.get("llamacpp:tokens_predicted_total", st.get("gen", 0.0))
+    gen_s = m.get("llamacpp:tokens_predicted_seconds_total", st.get("gen_s", 0.0))
+    gauge = m.get("llamacpp:predicted_tokens_seconds", 0.0)
+    proc = (int(m.get("llamacpp:requests_processing", 0))
+            + int(m.get("llamacpp:requests_deferred", 0)))
+    busy_slot = prompt = processed = prompt_ms = decoded = 0
+    for s in slots:
+        if not s.get("is_processing"):
+            continue
+        busy_slot = 1
+        prompt = max(prompt, int(s.get("n_prompt_tokens") or 0))
+        processed = max(processed, int(s.get("n_prompt_tokens_processed") or 0))
+        prompt_ms = max(prompt_ms, int(s.get("prompt_ms") or 0))
+        nt = s.get("next_token") or []
+        if nt and isinstance(nt[0], dict):
+            decoded = max(decoded, int(nt[0].get("n_decoded") or 0))
+    # Engine restart: the token counter regressed, every hold is stale.
+    if slots and st.get("t") is not None and gen < st.get("gen", 0.0):
+        st.clear()
+        _gufo_ctx_hold.pop(name, None)
+    if gen > st.get("gen", 0.0) and st.get("t") is not None:
+        st["last_adv"] = now
+    # Busy: the engine's own gauges first, then the slot sample, then the gen-advance latch so
+    # a single missed sample cannot read idle mid-run.
+    running = proc or busy_slot or (1 if st.get("last_adv")
+                                    and now - st["last_adv"] < _GUFO_LATCH_S else 0)
+    # Rate: token-counter over predict-seconds-counter (the engine's own average, immune to
+    # stretched poll windows). Wall-clock delta only as a fallback for a <=1 s window; a
+    # stretched window keeps the previous figure while running instead of a collapsed 0.
+    tok_s = 0.0
+    if st.get("t") is not None:
+        d_gen = gen - st.get("gen", 0.0)
+        d_s = gen_s - st.get("gen_s", 0.0)
+        dt = now - st["t"]
+        if d_s > 0 and d_gen >= 0:
+            tok_s = d_gen / d_s
+        elif d_gen > 0 and 0 < dt <= 1.0:
+            tok_s = d_gen / dt
+        elif running:
+            tok_s = st.get("tok_s", 0.0)
+        if tok_s > _GUFO_MAX_GEN_TPS:
+            tok_s = gauge if 0 < gauge <= _GUFO_MAX_GEN_TPS else _GUFO_MAX_GEN_TPS
+        tok_s = max(0.0, tok_s)
+    # Speculative-decode acceptance from the counter deltas: the share of drafted tokens
+    # actually accepted. None when the engine reports no spec-decode counters at all.
+    acc = m.get("llamacpp:spec_decode_num_accepted_tokens_total")
+    draft = m.get("llamacpp:spec_decode_num_draft_tokens_total")
+    if acc is not None and draft is not None:
+        st["has_spec"] = True
+        prev_acc, prev_draft = st.get("prev_acc"), st.get("prev_draft")
+        if prev_acc is not None and draft > prev_draft:
+            st["hit"] = max(0.0, min(1.0, (acc - prev_acc) / (draft - prev_draft)))
+        elif not st.get("hit") and draft > 0:
+            st["hit"] = acc / draft
+        st["prev_acc"], st["prev_draft"] = acc, draft
+    if running and not st.get("running"):
+        st["req_gen"] = gen
+        st["req_gen_s"] = gen_s
+        st["pp_total"] = st["pp_done"] = st["pp_ms"] = 0
+    if running:
+        # Prefill/decode split from the slot itself: nothing decoded yet is a prompt read; one
+        # decoded token flips it to generating.
+        st["state"] = "reading" if decoded == 0 else "generating"
+        st["dec"] = decoded
+        # Max-hold: a poll that caught nothing must not erase figures an earlier poll of the
+        # same request did see.
+        st["pp_total"] = max(st.get("pp_total", 0), prompt)
+        st["pp_done"] = max(st.get("pp_done", 0), processed)
+        st["pp_ms"] = max(st.get("pp_ms", 0), prompt_ms)
+        st["tok_s"] = tok_s
+    else:
+        if st.get("running"):
+            # Latch the finished request: its own rate and token count, so consumers keep
+            # showing the last run instead of dropping to 0. The rate is the request's whole
+            # window - tokens over predict-seconds - not the last poll's: a poll that caught
+            # the request's final tokens against a stretched window used to latch 1-4 tok/s
+            # after runs that decoded at 80+, leaving the idle tile looking dead.
+            req_gen = st.get("req_gen", 0.0)
+            req_ds = gen_s - st.get("req_gen_s", 0.0)
+            st["last_tok_s"] = ((gen - req_gen) / req_ds
+                                if req_ds > 0 and gen >= req_gen else st.get("tok_s", 0.0))
+            st["last_out"] = int(gen - req_gen)
+            st["last_prompt_ms"] = st.get("pp_ms", 0)
+            st["last_processed"] = st.get("pp_done", 0)
+            st["last_prompt_total"] = st.get("pp_total", 0)
+        st["state"] = "idle"
+        st["dec"] = 0
+        st["pp_total"] = st["pp_done"] = st["pp_ms"] = 0
+        st["tok_s"] = 0.0
+    st.update(t=now, gen=gen, gen_s=gen_s, running=running)
+    st["completed"] = m.get("gufo_request_success_total", st.get("completed", 0.0))
+    return _gufo_view(st)
+
+
+def _gufo_hold_ctx(container_name: str, raw_slots: list[dict]) -> None:
+    """Serve the held context figure to idle slots, and remember every non-zero one.
+
+    gufo reports n_prompt_tokens 0 while idle even though its component cache still holds the
+    conversation, so an idle strip read straight would show an empty context bar. Per slot the
+    last non-zero figure is held and served to idle slots; the hold is invalidated on slot
+    identity (model, n_ctx) change and on the slot's disappearance, and the rates reader clears
+    it on engine restart. Every active poll overwrites the hold, so a new request always
+    replaces it. Mutates raw_slots in place.
+    """
+    holds = _gufo_ctx_hold.setdefault(container_name, {})
+    seen: set = set()
+    for s in raw_slots:
+        sid = s.get("id")
+        if sid is None:
+            continue
+        seen.add(sid)
+        key = (str(s.get("model")), int(s.get("n_ctx") or 0))
+        ent = holds.get(sid)
+        if ent is not None and ent[0] != key:
+            del holds[sid]
+            ent = None
+        ntok = int(s.get("n_prompt_tokens") or 0)
+        if ntok > 0:
+            holds[sid] = (key, ntok)
+        elif not s.get("is_processing") and ent is not None:
+            s["n_prompt_tokens"] = ent[1]
+    for sid in [k for k in holds if k not in seen]:
+        del holds[sid]
 
 
 def _outside_slots(engine: str, r: dict) -> bool:
@@ -653,6 +896,9 @@ def _outside_slots(engine: str, r: dict) -> bool:
 # Strata's own server, so it is read the one way; the log scrapers stay for engines that only
 # speak in log lines.
 _METRICS_ENGINES = frozenset(n for n, e in engine_registry.ENGINES.items() if e.strata_metrics)
+# Engines that publish Prometheus /metrics plus llama.cpp's own /slots (gufo): rates from
+# /metrics, slots from /slots, neither the log nor Strata's /metrics JSON.
+_PROM_METRICS_ENGINES = frozenset(n for n, e in engine_registry.ENGINES.items() if e.prom_metrics)
 
 
 def _slots_strata(raw: list[dict], r: dict) -> list["SlotSpeed"]:
@@ -809,7 +1055,12 @@ async def _slots_from_server(container_name: str, internal_port: int, model_id: 
     else:
         # Per ENGINE, because the log is the engine's own vocabulary. Dispatching here rather
         # than teaching one parser both means neither grows patterns it can match by accident.
-        _reader = (_rates_from_log_strata if _engine in _METRICS_ENGINES else _rates_from_log)
+        if _engine in _PROM_METRICS_ENGINES:
+            _reader = _rates_from_gufo
+        elif _engine in _METRICS_ENGINES:
+            _reader = _rates_from_log_strata
+        else:
+            _reader = _rates_from_log
         r = await asyncio.to_thread(_reader, container_name)
         _rates_cache[container_name] = (time.time(), r)
 
@@ -827,18 +1078,34 @@ async def _slots_from_server(container_name: str, internal_port: int, model_id: 
         # is no sleep state to wake - and n_prompt_tokens, the conversation it carries on,
         # lives nowhere else. Without this read an idle Strata renders "-" for context after
         # any restart, when there is no remembered busy sample to fall back on.
-        if engine_registry.speaks_strata(_engine):
+        # gufo joins the exception: its idle /slots is the same kind of static view (the shim
+        # polled it every 0.3 s in production) and carries the held context figure - its own
+        # n_prompt_tokens reads 0 while idle, so _gufo_hold_ctx serves the last non-zero one.
+        if engine_registry.speaks_strata(_engine) or _engine in _PROM_METRICS_ENGINES:
             raw_slots = await _slot_states(container_name, internal_port, model_id)
-    elif _settled_task.get(container_name) != open_task:
+    elif _engine in _PROM_METRICS_ENGINES or _settled_task.get(container_name) != open_task:
         raw_slots = await _slot_states(container_name, internal_port, model_id)
         # A Strata solo request occupies no slot, so is_processing is false everywhere while
         # it generates. See _outside_slots: trusting that here marked the task settled
         # mid-generation and froze the panel at idle for the rest of it.
-        if not _outside_slots(_engine, r) and not any(s.get("is_processing") for s in raw_slots):
+        # gufo never settles: its is_processing flickers false for a poll or two around every
+        # request boundary (batch hand-off and spec decode), and one such sample marked the
+        # open task settled and froze the panel at idle for that task's whole life - re-armed
+        # at every boundary, that chained into a multi-request freeze while the GPU worked.
+        # Its /slots is a static view that never wakes the model, so reading it every poll is
+        # as safe as the idle read above.
+        if (_engine not in _PROM_METRICS_ENGINES
+                and not _outside_slots(_engine, r)
+                and not any(s.get("is_processing") for s in raw_slots)):
             # /slots is authoritative. Record the disagreement so a release line that never
             # arrived does not keep this backend awake for the rest of the process's life.
             _settled_task[container_name] = open_task
             raw_slots = []
+
+    # gufo's idle slots report n_prompt_tokens 0 while their cache still holds the conversation;
+    # serve the held figure so the idle context bar survives (see _gufo_hold_ctx).
+    if raw_slots and _engine in _PROM_METRICS_ENGINES:
+        _gufo_hold_ctx(container_name, raw_slots)
 
     now = time.time()
     slots: list[SlotSpeed] = []
