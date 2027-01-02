@@ -1,0 +1,18 @@
+{# The gufo apply's progress. Root element carries the id in every branch: while a stage
+   is active it re-polls itself every 2 s; once the stage settles it goes static (the poll
+   attribute disappears with the swap), and the page offers a reload. The state key is
+   `stage`, not `phase`: the engine switch's phase vocabulary is closed (router_api's
+   characterization test), and this is a different state machine. #}
+{% if active %}
+<div id="gufo-apply-status" hx-get="/engines/gufo/status" hx-trigger="every 2s" hx-swap="outerHTML"
+     class="mt-4 rounded-md bg-sky-50 dark:bg-sky-950/40 text-sky-800 dark:text-sky-300 px-3 py-2 text-sm">
+  {{ state.stage }}{% if state.msg %} — {{ state.msg }}{% endif %} ({{ state.elapsed }}s)
+</div>
+{% elif state.stage %}
+<div id="gufo-apply-status"
+     class="mt-4 rounded-md px-3 py-2 text-sm {% if state.stage in ('done', 'restored') %}bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300{% else %}bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300{% endif %}">
+  {{ state.msg }} <a href="/engines/gufo" class="underline">reload page</a>
+</div>
+{% else %}
+<div id="gufo-apply-status"></div>
+{% endif %}

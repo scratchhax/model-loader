@@ -64,7 +64,9 @@ def _perf_by_name() -> dict:
 # The umbrella's management links: which engines have a page of their own under /engines.
 # DeepSeek has none - its knobs are the run config and the strata.env the Strata page writes,
 # and its container's card sits here like any other.
-_ENGINE_MANAGE = {"llama": "/engines/llama", "strata": "/engines/strata"}
+_ENGINE_MANAGE = {"llama": "/engines/llama", "strata": "/engines/strata", "gufo": "/engines/gufo"}
+_MANAGE_LABEL = {"llama": "models.ini", "strata": "installs, selection and tuning",
+                 "gufo": "model & parameters"}
 
 
 def _engine_groups(backends) -> list[dict]:
@@ -76,6 +78,7 @@ def _engine_groups(backends) -> list[dict]:
     """
     return [{"engine": name, "label": e.label,
              "manage_url": _ENGINE_MANAGE.get(name, ""),
+             "manage_label": _MANAGE_LABEL.get(name, ""),
              "backends": [b for b in backends if getattr(b, "engine", "llama") == name]}
             for name, e in engine_registry.ENGINES.items()]
 

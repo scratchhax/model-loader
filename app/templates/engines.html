@@ -16,6 +16,7 @@
   live under it:
   <a href="/engines/llama" class="text-sky-700 hover:underline dark:text-sky-300">llama.cpp — models.ini</a> and
   <a href="/engines/strata" class="text-sky-700 hover:underline dark:text-sky-300">Strata — installs, selection and tuning</a>.
+  <a href="/engines/gufo" class="text-sky-700 hover:underline dark:text-sky-300">gufo — model, context, cache</a>.
 </p>
 
 {% if openwebui and openwebui.found %}
@@ -254,7 +255,7 @@
     </h2>
     {% if g.manage_url %}
     <a href="{{ g.manage_url }}"
-       class="text-xs text-sky-700 hover:underline dark:text-sky-300">{{ 'models.ini' if g.engine == 'llama' else 'installs, selection and tuning' }} →</a>
+       class="text-xs text-sky-700 hover:underline dark:text-sky-300">{{ g.manage_label }} →</a>
     {% endif %}
   </div>
   {% if g.backends %}
